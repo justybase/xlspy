@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.16.1] - 2026-11-29
 
 ### Changed
 
@@ -1785,6 +1785,7 @@ Migration from 0.10:
 
 Releases before 0.7.0 have no changelog entries; their history is in the git log.
 
+[0.16.1]: https://github.com/justybase/xlspy/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/justybase/xlspy/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/justybase/xlspy/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/justybase/xlspy/compare/v0.13.0...v0.14.0
