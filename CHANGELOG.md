@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- XLSX readers hand the rest of a worksheet part to ElementTree once rows that
+  need it stop being rare: 32 in a row, or 25% of at least 512 rows. Before,
+  each such row was parsed as its own tiny XML document, which made
+  formula-heavy `load_workbook()` calls and entity-heavy sheets pay the
+  ElementTree setup cost on every row. `load_workbook()` uses a longer run, 128
+  rows, because a formula block near the top is common. Results are unchanged;
+  the thresholds are published in [Performance](docs/performance.md) and shared
+  by the native and Python scanners.
+- A row that never closes now raises `InvalidFileError` on the Python XLSX fast
+  path as well, at the same 64 MiB cap as the native scanner.
+
+### Fixed
+
+- When an XLSX worksheet switches to ElementTree mid-sheet, `load_workbook()`
+  keeps the sheet size reported by the native scanner for the plain rows it had
+  already loaded; before, `max_row` and `max_column` counted only the rows read
+  after the switch and could be too small.
+- The XLSX fast paths recognize the XML spellings of an `r` attribute (whitespace
+  around `=` and single quotes) and namespace declarations in either quote style;
+  before, such a row was numbered by position and a single-quoted Strict
+  worksheet was read as Transitional, losing rows once the scanner handed the
+  rest of the part to ElementTree.
+
 ## [0.16.0] - 2026-11-21
 
 ### Added

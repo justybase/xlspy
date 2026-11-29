@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import datetime as _datetime
 from collections.abc import Callable
-from typing import Any
+from typing import IO, Any, cast
 from .._safe_xml import fromstring as safe_fromstring
+from .._safe_xml import iterparse as safe_iterparse
 
 from .. import _accel, _xlsx_read
 from .._metadata import MAIN
 from .._text import xstring_unescape
+from ..exceptions import InvalidFileError
 from ._model import CELL_SLOTS, Cell
 from ._reader import _apply_row_attributes, _date_kind, _load_row, _number_value
 from .._xlsx_read import _Fallback as _Fallback
@@ -92,7 +94,8 @@ def _load_rows_native(
     rich_text: bool,
 ) -> tuple[int, int, bytes]:
     """The native scanner creates the cells of plain rows; the rows it leaves (formulas,
-    row attributes, unusual markup) go through ElementTree as in ``_load_rows``."""
+    row attributes, unusual markup) go through ElementTree as in ``_load_rows``. When
+    they stop being rare, the rest of the sheet does too."""
     kinds = [_DATE_KINDS[_date_kind(style.number_format)] for style in style_table.styles]
     rows = _accel._native_read_xlsx_worksheet(
         stream,
@@ -105,6 +108,7 @@ def _load_rows_native(
     next_row = 1
     max_row = max_column = 0
     shared: dict = {}
+    policy = _xlsx_read._FallbackRows(ratio=False, consecutive=_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT)
     for item in rows:
         root = safe_fromstring((root_tag + item.decode("utf-8") + "</worksheet>").encode("utf-8"))
         # Rows the native scanner loaded itself are not yielded, so its own count is the
@@ -125,6 +129,31 @@ def _load_rows_native(
         next_row = row_number + 1
         max_row = max(max_row, row_max)
         max_column = max(max_column, column_max)
+        if policy.fallback(row_number):
+            prefix = root_tag.encode("utf-8") + b"<sheetData>" + rows.tail()
+            max_row, max_column, tail = _load_etree_rows(
+                sheet,
+                stream,
+                prefix,
+                next_row,
+                style_table,
+                data_only=data_only,
+                date_1904=date_1904,
+                shared_strings=shared_strings,
+                rich_text=rich_text,
+                shared=shared,
+                max_row=max_row,
+                max_column=max_column,
+            )
+            # The scanner loaded the plain rows before the switch itself, so its
+            # bounds cover cells the ElementTree pass never sees.
+            loaded_rows, loaded_columns = rows.bounds()
+            head_prefix = head[: head.rfind(b"<sheetData")]
+            return (
+                max(max_row, loaded_rows),
+                max(max_column, loaded_columns),
+                head_prefix + b"<sheetData/>" + tail,
+            )
     loaded_rows, loaded_columns = rows.bounds()
     tail = rows.tail()
     end = tail.find(b"</sheetData>")
@@ -136,6 +165,62 @@ def _load_rows_native(
         max(max_column, loaded_columns),
         prefix + b"<sheetData/>" + tail,
     )
+
+
+def _load_etree_rows(
+    sheet: Worksheet,
+    stream: Any,
+    prefix: bytes,
+    next_row: int,
+    style_table: XlsxStyleTable,
+    *,
+    data_only: bool,
+    date_1904: bool,
+    shared_strings: list[str],
+    rich_text: bool,
+    shared: dict,
+    max_row: int,
+    max_column: int,
+) -> tuple[int, int, bytes]:
+    """Load the rows of a synthetic worksheet part: ``prefix`` then ``stream``.
+
+    ``prefix`` holds the original ``<worksheet>`` and ``<sheetData>`` start tags
+    and every row buffered so far, so ElementTree can finish the part after the
+    fast scanner gave up. Return the updated bounds and the bytes after
+    ``</sheetData>``.
+    """
+    chained = _xlsx_read._ChainedStream(prefix, stream, track_tail=True)
+    stack: list[Any] = []
+    ns = MAIN
+    for event, node in safe_iterparse(cast("IO[bytes]", chained), events=("start", "end")):
+        if event == "start":
+            stack.append(node)
+            continue
+        if node.tag == f"{{{ns}}}row" and len(stack) >= 2 and stack[-2].tag == f"{{{ns}}}sheetData":
+            row_number, row_max, column_max = _load_row(
+                sheet,
+                node,
+                next_row,
+                style_table,
+                data_only=data_only,
+                date_1904=date_1904,
+                shared=shared,
+                shared_strings=shared_strings,
+                rich_text=rich_text,
+            )
+            next_row = row_number + 1
+            max_row = max(max_row, row_max)
+            max_column = max(max_column, column_max)
+            stack[-2].remove(node)
+            node.clear()
+            stack.pop()
+            continue
+        stack.pop()
+    # ElementTree may stop at the root end; the rest of the part still belongs to
+    # the remainder, so read it (track_tail appends it).
+    while chained.read(_xlsx_read._CHUNK):
+        pass
+    return max_row, max_column, chained.tail()
 
 
 def _typed_value(kind: str, v: str | None, inline: str | None, rich_text: bool) -> tuple[str, Any]:
@@ -180,12 +265,19 @@ def _typed_value(kind: str, v: str | None, inline: str | None, rich_text: bool) 
 
 
 def _scan_rows(
-    stream: Any, text: str, decoder: Any, fast_row: Callable[[str, str | None], None], slow_row: Callable[[str], None]
+    stream: Any,
+    text: str,
+    decoder: Any,
+    fast_row: Callable[[str, str | None], None],
+    slow_row: Callable[[str], None],
+    give_up: Callable[[str, Any, Any], str] | None = None,
 ) -> str:
     """Feed each <row> of the sheet data to ``fast_row``, or to ``slow_row`` when the
-    fast path gives up; return the decoded XML after </sheetData>."""
+    fast path gives up; return the decoded XML after </sheetData>. With ``give_up``,
+    once the rows that need the XML parser stop being rare, it reads the rest."""
     row_pattern = _xlsx_read._ROW
     chunk_size = _xlsx_read._CHUNK
+    policy = _xlsx_read._FallbackRows(consecutive=_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT)
     while True:
         chunk = stream.read(chunk_size)
         text += decoder.decode(chunk, not chunk)
@@ -195,12 +287,20 @@ def _scan_rows(
             try:
                 fast_row(match.group(1), match.group(2))
             except _Fallback:
+                if give_up is not None and policy.fallback():
+                    return give_up(text[match.start() :], decoder, stream)
                 slow_row(match.group(0))
+            else:
+                policy.row()
         end = text.find("</sheetData>", pos)
         if end >= 0:
             tail = text[end + len("</sheetData>") :]
             break
         text = text[pos:]
+        if len(text) > _xlsx_read.MAX_PENDING_ROW_BYTES:
+            raise InvalidFileError(
+                f"worksheet XML holds more than {_xlsx_read.MAX_PENDING_ROW_BYTES} bytes without closing a row"
+            )
         if not chunk:
             tail = ""
             break
@@ -214,7 +314,7 @@ def _row_number(attrs: str, next_row: int) -> int:
     match = _xlsx_read._ROW_NUM.search(attrs)
     if match:
         return int(match.group(1))
-    if " r=" in attrs:
+    if _xlsx_read._R_ATTR.search(attrs):
         raise _Fallback
     return next_row
 
@@ -237,14 +337,14 @@ def _cell_position(ref: str | None, next_col: int, row_number: int, columns: dic
         if _xlsx_read._REF.fullmatch(ref) is None:
             raise _Fallback
         col = _xlsx_read._column_index(letters)
-        if col >= 16384:
+        if col >= _xlsx_read.MAX_SHEET_COLUMNS:
             raise _Fallback
         columns[letters] = col
     digits = ref[len(letters) :]
     if not (digits.isascii() and digits.isdigit()):
         raise _Fallback
     row = int(digits)
-    if not 1 <= row <= 1048576:
+    if not 1 <= row <= _xlsx_read.MAX_SHEET_ROWS:
         raise _Fallback
     return col, row
 
@@ -383,7 +483,28 @@ def _load_rows(
         state["max_row"] = max(state["max_row"], row_max)
         state["max_column"] = max(state["max_column"], column_max)
 
-    tail = _scan_rows(stream, text, decoder, fast_row, slow_row)
+    def give_up(buffered: str, decoder: Any, stream: Any) -> str:
+        pending = decoder.getstate()[0]
+        prefix = (root_tag + "<sheetData>" + buffered).encode("utf-8") + pending
+        max_row, max_column, tail = _load_etree_rows(
+            sheet,
+            stream,
+            prefix,
+            state["next_row"],
+            style_table,
+            data_only=data_only,
+            date_1904=date_1904,
+            shared_strings=shared_strings,
+            rich_text=rich_text,
+            shared=shared,
+            max_row=state["max_row"],
+            max_column=state["max_column"],
+        )
+        state["max_row"] = max_row
+        state["max_column"] = max_column
+        return tail.decode("utf-8")
+
+    tail = _scan_rows(stream, text, decoder, fast_row, slow_row, give_up)
     prefix = head[: head.rfind(b"<sheetData")]
     remainder = prefix + b"<sheetData/>" + tail.encode("utf-8")
     return state["max_row"], state["max_column"], remainder

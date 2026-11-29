@@ -487,8 +487,9 @@ def test_xlsx_fallback_rows_no_growth():
     )
 
     def run():
-        rows = read_xlsx_worksheet(io.BytesIO(b""), head, [], [])
-        got = list(_xlsx_read._native_rows(_xlsx_stub(), rows, _XLSX_ROOT, _XLSX_NS))
+        stream = io.BytesIO(b"")
+        rows = read_xlsx_worksheet(stream, head, [], [])
+        got = list(_xlsx_read._native_rows(_xlsx_stub(), stream, rows, _XLSX_ROOT, _XLSX_NS))
         assert got == [(1, [(0, "a")]), (2, [(0, "a & b")])]
 
     run()

@@ -242,14 +242,15 @@ def test_native_reader_handles_tiny_stream_chunks(tmp_path):
     with ExcelReader(str(path)) as reader:
         expected = list(_xlsx_read.iter_xlsx_indexed_rows(reader, "Sheet1"))
         for size in (1, 3, 7, 64):
+            stream = _Trickle(rest, size)
             rows = _accel.read_xlsx_worksheet(
-                _Trickle(rest, size),
+                stream,
                 probe[4],
                 reader._shared_string_array,
                 _xlsx_read._date_style_flags(reader),
                 reader._date_1904,
             )
-            got = list(_xlsx_read._native_rows(reader, rows, probe[2], probe[3]))
+            got = list(_xlsx_read._native_rows(reader, stream, rows, probe[2], probe[3]))
             _same_typed_rows(got, expected)
 
 
@@ -439,3 +440,170 @@ def test_cell_references_read_alike_on_every_path(tmp_path, monkeypatch, ref):
     assert len(set(map(repr, models.values()))) == 1, models
     if column is None:
         assert models[True, True] == "ValueError"
+
+
+# --- Adaptive fallback and guardrails -----------------------------------------
+
+
+def _rich_rows(count: int) -> str:
+    """Rows whose inline strings are rich text: the regex and native scanners
+    hand every one of them to ElementTree."""
+    return "".join(
+        f'<row r="{number}"><c r="A{number}" t="inlineStr"><is><r><t>a{number}</t></r></is></c>'
+        f'<c r="B{number}"><v>{number}</v></c></row>'
+        for number in range(1, count + 1)
+    )
+
+
+def _etalon(path, monkeypatch):
+    """The rows read without any fast path."""
+    with monkeypatch.context() as patch:
+        patch.setattr(_xlsx_read, "_probe_fast", lambda stream: None)
+        with ExcelReader(str(path)) as reader:
+            return list(_xlsx_read.iter_xlsx_indexed_rows(reader, "Sheet1", data_only=True))
+
+
+def _count_delegations(monkeypatch):
+    calls = []
+    original = _xlsx_read._iter_etree_rows
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_xlsx_read, "_iter_etree_rows", counted)
+    return calls
+
+
+def test_python_fast_path_hands_the_rest_to_element_tree(tmp_path, monkeypatch):
+    path = _base_file(tmp_path)
+    replace_parts(path, {SHEET: _sheet(_rich_rows(80))})
+    expected = _etalon(path, monkeypatch)
+    monkeypatch.setattr(_xlsx_read._accel, "read_xlsx_worksheet", lambda *args: None)
+    calls = _count_delegations(monkeypatch)
+    with ExcelReader(str(path)) as reader:
+        got = list(_xlsx_read.iter_xlsx_indexed_rows(reader, "Sheet1", data_only=True))
+    assert len(calls) == 1
+    assert got == expected
+    assert got[0] == (1, [(0, "a1"), (1, 1)])
+    assert got[-1] == (80, [(0, "a80"), (1, 80)])
+
+
+@pytest.mark.skipif(_accel._native_read_xlsx_worksheet is None, reason="native XLSX reader not built")
+def test_native_fast_path_hands_the_rest_to_element_tree(tmp_path, monkeypatch):
+    path = _base_file(tmp_path)
+    replace_parts(path, {SHEET: _sheet(_rich_rows(80))})
+    expected = _etalon(path, monkeypatch)
+    calls = _count_delegations(monkeypatch)
+    with ExcelReader(str(path)) as reader:
+        got = list(_xlsx_read.iter_xlsx_indexed_rows(reader, "Sheet1", data_only=True))
+    assert len(calls) == 1
+    assert got == expected
+    assert got[0] == (1, [(0, "a1"), (1, 1)])
+    assert got[-1] == (80, [(0, "a80"), (1, 80)])
+
+
+def test_fast_path_rejects_a_row_that_never_closes(tmp_path, monkeypatch):
+    path = _base_file(tmp_path)
+    xml = b'<worksheet xmlns="' + MAIN_NS.encode() + b'"><sheetData><row r="1"><c r="A1"><v>' + b"1" * (300 * 1024)
+    replace_parts(path, {SHEET: xml})
+    monkeypatch.setattr(_xlsx_read._accel, "read_xlsx_worksheet", lambda *args: None)
+    monkeypatch.setattr(_xlsx_read, "MAX_PENDING_ROW_BYTES", 1024)
+    with ExcelReader(str(path)) as reader, pytest.raises(ValueError, match="without closing a row"):
+        list(_xlsx_read.iter_xlsx_indexed_rows(reader, "Sheet1", data_only=True))
+
+
+def test_fallback_policy_stops_after_consecutive_rows():
+    policy = _xlsx_read._FallbackRows()
+    for _ in range(_xlsx_read.FALLBACK_CONSECUTIVE_LIMIT - 1):
+        assert policy.fallback() is False
+    assert policy.fallback() is True
+
+
+def test_fallback_policy_stops_when_fallbacks_are_common():
+    policy = _xlsx_read._FallbackRows()
+    triggered = False
+    for index in range(_xlsx_read.FALLBACK_SAMPLE_ROWS * 2):
+        if index % 2:
+            policy.row()
+        else:
+            triggered = policy.fallback() or triggered
+    assert triggered
+
+
+def test_fallback_policy_model_rows_count_consecutively():
+    policy = _xlsx_read._FallbackRows(ratio=False, consecutive=_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT)
+    for number in range(1, _xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT):
+        assert policy.fallback(number) is False
+    assert policy.fallback(_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT) is True
+
+
+def test_fallback_policy_model_row_gap_resets_the_run():
+    policy = _xlsx_read._FallbackRows(ratio=False, consecutive=_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT)
+    for number in range(1, 20):
+        assert policy.fallback(number) is False
+    assert policy.fallback(100) is False
+
+
+def test_chained_stream_serves_head_then_stream_and_tracks_tail():
+    stream = _Trickle(b"</sheetData><tail/>", 4)
+    chained = _xlsx_read._ChainedStream(b"<worksheet><sheetData>", stream, track_tail=True)
+    data = b""
+    while chunk := chained.read(7):
+        data += chunk
+    assert data == b"<worksheet><sheetData></sheetData><tail/>"
+    assert chained.tail() == b"<tail/>"
+
+
+def test_chained_stream_reads_the_rest_in_one_call():
+    stream = io.BytesIO(b"</sheetData><tail/>")
+    chained = _xlsx_read._ChainedStream(b"<worksheet><sheetData>", stream, track_tail=True)
+    assert chained.read(4) == b"<wor"
+    assert chained.read() == b"ksheet><sheetData></sheetData><tail/>"
+    assert chained.tail() == b"<tail/>"
+    assert chained.read(8) == b""
+    assert chained.tail() == b"<tail/>"
+
+
+def test_fallback_policy_model_unknown_row_is_not_consecutive():
+    policy = _xlsx_read._FallbackRows(ratio=False, consecutive=_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT)
+    for _ in range(_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT * 2):
+        assert policy.fallback() is False
+
+
+# --- Attribute spellings XML allows -------------------------------------------
+
+
+@pytest.mark.parametrize("row_attr", [' r = "5"', '\tr="5"', " r = '5'"])
+def test_row_number_attribute_accepts_xml_whitespace_and_single_quotes(tmp_path, monkeypatch, row_attr):
+    path = _base_file(tmp_path)
+    body = f'<row{row_attr}><c r="A5"><v>1</v></c></row><row r="6"><c r="A6"><v>2</v></c></row>'
+    replace_parts(path, {SHEET: _sheet(body)})
+    from_c, from_python, from_tree = _all_paths(path, monkeypatch)
+    assert [number for number, _cells in from_tree] == [5, 6]
+    _same_typed_rows(from_c, from_tree)
+    _same_typed_rows(from_python, from_tree)
+
+
+def test_single_quoted_strict_namespace_keeps_every_row(tmp_path, monkeypatch):
+    path = _base_file(tmp_path)
+    root = f"<worksheet xmlns='{STRICT_NS}'>"
+    replace_parts(path, {SHEET: _sheet(_rich_rows(36), root=root)})
+    from_c, from_python, from_tree = _all_paths(path, monkeypatch)
+    assert [number for number, _cells in from_tree] == list(range(1, 37))
+    _same_typed_rows(from_c, from_tree)
+    _same_typed_rows(from_python, from_tree)
+
+
+@pytest.mark.parametrize("declaration", ["'utf-8'", '"utf-8"'])
+def test_encoding_declaration_accepts_both_quote_styles(tmp_path, monkeypatch, declaration):
+    body = '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'
+    xml = (
+        f"<?xml version='1.0' encoding={declaration}?>"
+        f'<worksheet xmlns="{MAIN_NS}"><sheetData>{body}</sheetData></worksheet>'
+    ).encode()
+    path = _base_file(tmp_path)
+    replace_parts(path, {SHEET: xml})
+    from_c, from_python, from_tree = _all_paths(path, monkeypatch)
+    _same_typed_rows(from_c, from_tree)
+    _same_typed_rows(from_python, from_tree)

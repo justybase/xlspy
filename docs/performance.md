@@ -42,6 +42,30 @@ indicative, not a controlled hardware benchmark.
 - `autofit_rows=None` measures every row and adds about 30% to an XLSB write.
 - Loading a workbook builds a model; `ExcelReader` is faster for values only.
 
+## Large and unusual sheets
+
+Both XLSX row scanners (native and Python) read plain rows at full speed and
+hand a row they cannot reproduce exactly to ElementTree. When that stops being
+rare, the rest of the worksheet part goes to ElementTree once instead of per
+row. The switch changes speed, not values: the fallback is the same parser the
+readers use for a whole part.
+
+| Guardrail | Value | Effect |
+| :--- | :--- | :--- |
+| Fallback run | 32 rows | after 32 rows in a row need ElementTree, the rest of the part does too |
+| Fallback share | 25% of at least 512 rows | the same switch in `ExcelReader` when fallbacks alternate with plain rows |
+| Pending row | 64 MiB | a row that never closes raises `InvalidFileError` |
+| Columns | 16,384 (`XFD`) | a cell past the last column goes to ElementTree, which rejects it |
+| Rows | 1,048,576 | `load_workbook` leaves a row outside the range to ElementTree |
+
+`ExcelReader` sees every row, so it applies both the run and the share.
+`load_workbook()` sees only the rows the native scanner leaves (formulas with
+`data_only=False`, row attributes and unusual markup), so it uses a longer run
+of 128: a block of formula rows near the top is not unusual, and the sheet below
+it may still be plain rows the native scanner reads quickly. A workbook whose
+first rows all have formulas therefore switches once, near row 128, rather than
+building a tiny XML document for every row.
+
 ## Measure your own workload
 
 ```bash

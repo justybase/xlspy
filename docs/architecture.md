@@ -192,6 +192,14 @@ behavior; the pure-Python code stays the reference and the fallback.
 cannot handle the input (an over-long string, a cell format not known yet), and the
 caller then runs the Python code. `ACCEL_BACKEND` records which functions are native.
 
+**Row fallback.** An XLSX row the scanner cannot reproduce exactly is yielded as its
+raw bytes; the caller parses it with ElementTree and calls `resume(row_number)`. When
+that keeps happening (32 rows in a row, or 25% of at least 512 rows in `ExcelReader`;
+a run of 128 in `load_workbook`, which does not see the rows read natively), the caller
+stops the scan and finishes the worksheet part with ElementTree in one pass, so
+unusual sheets do not pay for an XML document per row. The limits live in
+`_xlsx_read.py` and are published in [Performance](performance.md).
+
 **Cell hook.** The row encoders write every type they know (text, numbers, booleans,
 dates, `Decimal`, XLSX formulas and links) themselves. For any other cell they call
 the writer's `cell_hook(cell, column, xf, row)` (`call_hook` in `cells.rs`) instead of

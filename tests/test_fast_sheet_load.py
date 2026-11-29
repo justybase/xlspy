@@ -253,3 +253,135 @@ def test_native_model_rows_match_python_rows(tmp_path, monkeypatch, data_only):
         assert _model_snapshot(python) == expected
     finally:
         python.close()
+
+
+def _count_model_delegations(monkeypatch):
+    from xlspy.workbook import _fast_sheet
+
+    calls = []
+    original = _fast_sheet._load_etree_rows
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(_fast_sheet, "_load_etree_rows", counted)
+    return calls
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_many_formula_rows_load_the_rest_with_element_tree(tmp_path, monkeypatch, native):
+    from xlspy import _accel
+
+    if native and _accel._native_read_xlsx_worksheet is None:
+        pytest.skip("native extension not built")
+    workbook = Workbook()
+    for number in range(1, 201):
+        workbook.active.append([f"=ROW()+{number}", number])
+    workbook.active.merge_cells("D90:E91")
+    path = tmp_path / "formulas.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    if not native:
+        monkeypatch.setattr(_accel, "_native_read_xlsx_worksheet", None)
+    calls = _count_model_delegations(monkeypatch)
+    fast, slow = load_both(path, monkeypatch)
+    assert len(calls) == 1
+    assert fast == slow
+    assert fast["Sheet"][0][(1, 1)][2] == "ROW()+1"
+    assert fast["Sheet"][0][(200, 2)][0] == 200
+
+
+def test_python_sheet_loader_rejects_a_row_that_never_closes(tmp_path, monkeypatch):
+    from test_comments_and_editing import replace_parts
+
+    from xlspy import _accel, _xlsx_read
+
+    workbook = Workbook()
+    workbook.active["A1"] = "text"
+    path = tmp_path / "pending.xlsx"
+    workbook.save(path)
+    workbook.close()
+    xml = (
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b'<sheetData><row r="1"><c r="A1"><v>' + b"1" * (300 * 1024)
+    )
+    replace_parts(path, {"xl/worksheets/sheet1.xml": xml})
+    monkeypatch.setattr(_accel, "_native_read_xlsx_worksheet", None)
+    monkeypatch.setattr(_xlsx_read, "MAX_PENDING_ROW_BYTES", 1024)
+    with pytest.raises(ValueError, match="without closing a row"):
+        load_workbook(path)
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_a_formula_header_block_does_not_switch_a_plain_sheet(tmp_path, monkeypatch, native):
+    from xlspy import _accel
+
+    if native and _accel._native_read_xlsx_worksheet is None:
+        pytest.skip("native extension not built")
+    workbook = Workbook()
+    for number in range(1, 41):
+        workbook.active.append([f"=ROW()+{number}", number])
+    for number in range(41, 141):
+        workbook.active.append([number, number])
+    path = tmp_path / "header-block.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    if not native:
+        monkeypatch.setattr(_accel, "_native_read_xlsx_worksheet", None)
+    calls = _count_model_delegations(monkeypatch)
+    fast, slow = load_both(path, monkeypatch)
+    assert calls == []
+    assert fast == slow
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_switch_keeps_the_bounds_of_rows_the_scanner_loaded(tmp_path, monkeypatch, native):
+    from xlspy import _accel
+
+    if native and _accel._native_read_xlsx_worksheet is None:
+        pytest.skip("native extension not built")
+    workbook = Workbook()
+    workbook.active["Z1"] = "far"
+    for number in range(2, 200):
+        workbook.active.cell(row=number, column=1, value=f"=ROW()+{number}")
+    path = tmp_path / "wide-then-formulas.xlsx"
+    workbook.save(path)
+    workbook.close()
+
+    if not native:
+        monkeypatch.setattr(_accel, "_native_read_xlsx_worksheet", None)
+    fast, slow = load_both(path, monkeypatch)
+    assert fast == slow
+    assert fast["Sheet"][2:4] == (199, 26)
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_model_row_numbers_accept_xml_whitespace_and_single_quotes(tmp_path, monkeypatch, native):
+    from test_comments_and_editing import replace_parts
+
+    from xlspy import _accel
+
+    if native and _accel._native_read_xlsx_worksheet is None:
+        pytest.skip("native extension not built")
+    workbook = Workbook()
+    workbook.active["A1"] = "base"
+    path = tmp_path / "spaced-row.xlsx"
+    workbook.save(path)
+    workbook.close()
+    xml = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+        b'<row r = "5"><c><v>1</v></c></row>'
+        b"<row\tr='7'><c><v>2</v></c></row>"
+        b"</sheetData></worksheet>"
+    )
+    replace_parts(path, {"xl/worksheets/sheet1.xml": xml})
+
+    if not native:
+        monkeypatch.setattr(_accel, "_native_read_xlsx_worksheet", None)
+    fast, slow = load_both(path, monkeypatch)
+    assert fast == slow
+    assert sorted(fast["Sheet"][0]) == [(5, 1), (7, 1)]

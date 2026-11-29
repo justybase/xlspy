@@ -309,6 +309,82 @@ struct State {
     model: Option<Model>,
 }
 
+/// The number in a row's `r` attribute, or `None` when the attribute is absent.
+///
+/// XML allows whitespace around `=` and either quote style, so the scanner
+/// parses attributes generically instead of looking for ` r="`. `Some(None)`
+/// means an `r` attribute is present but unusable; the row then falls back to
+/// ElementTree, which raises for a malformed reference.
+fn row_number_attribute(attrs: &[u8]) -> Option<Option<i64>> {
+    let n = attrs.len();
+    let mut i = 0;
+    while i < n {
+        while i < n && attrs[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            return None;
+        }
+        let name_start = i;
+        while i < n && !attrs[i].is_ascii_whitespace() && attrs[i] != b'=' && attrs[i] != b'/' {
+            i += 1;
+        }
+        if i == name_start {
+            // Not the start of an attribute name; skip the byte.
+            i += 1;
+            continue;
+        }
+        let is_r = i - name_start == 1 && attrs[name_start] == b'r';
+        while i < n && attrs[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n || attrs[i] != b'=' {
+            if is_r {
+                return Some(None);
+            }
+            continue;
+        }
+        i += 1;
+        while i < n && attrs[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= n {
+            return if is_r { Some(None) } else { None };
+        }
+        let quote = attrs[i];
+        if quote != b'"' && quote != b'\'' {
+            // Not XML, but skip the unquoted value so later attributes are seen.
+            while i < n && !attrs[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if is_r {
+                return Some(None);
+            }
+            continue;
+        }
+        i += 1;
+        let value_start = i;
+        while i < n && attrs[i] != quote {
+            i += 1;
+        }
+        let value = &attrs[value_start..i];
+        if i < n {
+            i += 1; // closing quote
+        }
+        if is_r {
+            if value.is_empty() || value.len() > 18 || !value.iter().all(|b| b.is_ascii_digit()) {
+                return Some(None);
+            }
+            let number = value.iter().fold(0i64, |v, &d| v * 10 + i64::from(d - b'0'));
+            if number > i64::MAX - 1 {
+                return Some(None);
+            }
+            return Some(Some(number));
+        }
+    }
+    None
+}
+
 impl State {
     /// True for a date style; errors as the Python path raises them.
     fn date_style(&self, py: Python<'_>, s: Option<&[u8]>) -> PyResult<bool> {
@@ -903,37 +979,12 @@ impl State {
         if body.is_some_and(has_prefix) {
             return Ok(None);
         }
-        let mut row_number: i64 = -1;
-        let space_r = memmem::find(attrs, b" r=").is_some();
-        let mut i = 0;
-        while let Some(at) = find(attrs, b" r=\"", i) {
-            let mut j = at + 4;
-            let start = j;
-            while j < attrs.len() && attrs[j].is_ascii_digit() {
-                j += 1;
-            }
-            let digits = j - start;
-            if digits > 0 && j < attrs.len() && attrs[j] == b'"' {
-                if digits > 18 {
-                    return Ok(None);
-                }
-                let value = attrs[start..j]
-                    .iter()
-                    .fold(0i64, |v, &d| v * 10 + i64::from(d - b'0'));
-                if value > i64::MAX - 1 {
-                    return Ok(None);
-                }
-                row_number = value;
-                break;
-            }
-            i = at + 1;
-        }
-        if row_number < 0 {
-            if space_r || !self.next_row_valid {
-                return Ok(None);
-            }
-            row_number = self.next_row;
-        }
+        let row_number = match row_number_attribute(attrs) {
+            Some(Some(number)) => number,
+            Some(None) => return Ok(None),
+            None if self.next_row_valid => self.next_row,
+            None => return Ok(None),
+        };
         if self.model.is_some() {
             return Ok(self.model_row(py, row_number, attrs, body)?.map(|()| None));
         }
@@ -1385,5 +1436,42 @@ mod tests {
         let mut hint = 0;
         assert!(span_of(&row[..close_at + 2], &mut hint).is_none());
         assert_eq!(span_of(row, &mut hint).map(|s| s.1), Some(row.len()));
+    }
+
+    /// Every XML spelling of the `r` attribute yields the row number.
+    #[test]
+    fn row_number_attribute_accepts_xml_spellings() {
+        for attrs in [
+            br#" r="5""#.as_slice(),
+            br#" r = "5""#,
+            b"\tr=\"5\"",
+            b"\n r\n=\n'5'",
+            br#" s="1" r="5""#,
+            br#" spans="1:5" r='5' customFormat="1""#,
+        ] {
+            assert_eq!(row_number_attribute(attrs), Some(Some(5)), "{attrs:?}");
+        }
+    }
+
+    /// An absent `r` is None; a present but unusable one is Some(None) so the
+    /// row falls back instead of being numbered by position.
+    #[test]
+    fn row_number_attribute_distinguishes_absent_and_bad() {
+        assert_eq!(row_number_attribute(b""), None);
+        assert_eq!(row_number_attribute(br#" spans="1:5""#), None);
+        assert_eq!(row_number_attribute(br#" xmlns:r="urn:x""#), None);
+        assert_eq!(row_number_attribute(br#" xr="5""#), None);
+        assert_eq!(row_number_attribute(br#" foo='r="9"' bar="2""#), None);
+        for attrs in [
+            br#" r="""#.as_slice(),
+            br#" r="abc""#,
+            br#" r="5x""#,
+            br#" r="-5""#,
+            br#" r="1234567890123456789""#,
+        ] {
+            assert_eq!(row_number_attribute(attrs), Some(None), "{attrs:?}");
+        }
+        assert_eq!(row_number_attribute(br#" r="123456789012345678""#), Some(Some(123456789012345678)));
+        assert_eq!(row_number_attribute(br#" r="0""#), Some(Some(0)));
     }
 }
