@@ -1,0 +1,30 @@
+{
+  "tool": "tools/excel_validation.py",
+  "created": "2026-11-29T10:57:15+00:00",
+  "excel": {
+    "version": "16.0",
+    "build": "20625.0",
+    "operating_system": "Windows (64-bit) NT 10.00"
+  },
+  "git": {
+    "commit": "4de9cb9a53de2df29fe3d067f68d2f1a86e2d9dd",
+    "dirty": false
+  },
+  "xlspy": "0.16.0",
+  "python": "3.14.2",
+  "platform": "win32",
+  "command": [
+    "pytest",
+    "-m",
+    "com"
+  ],
+  "result": {
+    "tests": 343,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 22,
+    "seconds": 611.833,
+    "wall_seconds": 615.209,
+    "exit_code": 0
+  }
+}
