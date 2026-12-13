@@ -38,11 +38,12 @@ keeps the result reviewable.
 
 | Date | Excel | Commit | Result |
 | :--- | :--- | :--- | :--- |
+| 2026-12-13 | 16.0 (20625.0) | `a0cefd3` | 325 passed, 0 failed, 21 skipped |
 | 2026-11-29 | 16.0 (20625.0) | `4de9cb9` | 321 passed, 0 failed, 22 skipped |
 | 2026-11-20 | 16.0 (20527.0) | `4343d33` | 316 passed, 0 failed, 22 skipped |
 
 The newest artifact is
-`validation/excel-validation-2026-11-29-4de9cb9.json`; the first is
+`validation/excel-validation-2026-12-13-a0cefd3.json`; the first is
 `validation/excel-validation-2026-11-20-4343d33.json`. The skips are
 environment limits (no default printer, display scaling, VBA trust); the Excel
 conformance tests themselves all passed.
