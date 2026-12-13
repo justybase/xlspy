@@ -347,16 +347,24 @@ def test_unknown_field_is_refused():
 
 
 @pytest.mark.parametrize(("writer", "extension"), [(XlsxWriter, "xlsx"), (XlsbWriter, "xlsb")])
-def test_removing_a_loaded_sheet_with_a_pivot_is_refused(tmp_path, writer, extension):
+def test_removing_a_loaded_sheet_with_a_pivot(tmp_path, writer, extension):
     source = tmp_path / f"pivot.{extension}"
     source.write_bytes(make(writer, [pivot()], summary=True))
     book = load_workbook(source)
     try:
         book.remove(book["Data"])
         out = tmp_path / f"removed.{extension}"
-        with pytest.raises(NotImplementedError, match="pivot tables"):
+        if extension == "xlsx":
+            # The pivot goes with its sheet, cache parts included.
             book.save(out)
-        assert not out.exists()
+            with zipfile.ZipFile(out) as archive:
+                names = archive.namelist()
+            assert not [name for name in names if "pivot" in name]
+            assert not [name for name in names if name.endswith("worksheets/sheet1.xml")]
+        else:
+            with pytest.raises(NotImplementedError, match="pivot"):
+                book.save(out)
+            assert not out.exists()
     finally:
         book.close()
 

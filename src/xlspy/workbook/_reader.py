@@ -84,6 +84,7 @@ from ..rich_text import rich_text_from_si, parse_rich_shared_strings
 from ._model import CustomProperty, CustomPropertyList
 from ._model import Pane
 from ..chart_reader import read_drawing, read_chartsheet
+from ..pivot_reader import read_pivots
 from ._props import remember as _remember_properties
 
 _NS_DC = "http://purl.org/dc/elements/1.1/"
@@ -1361,6 +1362,10 @@ def _read_core_sheet(
     _attach_hyperlinks(sheet, hyperlinks, rels)
     _attach_comments(sheet, package, sheet_path)
     _attach_threaded_comments(sheet, package, sheet_path)
+    try:
+        read_pivots(package, sheet, sheet_path, rels)
+    except (KeyError, ValueError, ET.ParseError):
+        pass
 
 
 def _read_only_bounds(archive: zipfile.ZipFile, sheet_path: str) -> tuple[int, int, int, int] | None:

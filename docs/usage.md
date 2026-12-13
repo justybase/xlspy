@@ -31,11 +31,24 @@ xlspy sheets report.xlsx
 xlspy inspect report.xlsb --json
 xlspy validate report.xlsx
 xlspy convert report.xlsx report.xlsb
+xlspy extract report.xlsx --sheet Sales --format csv --output sales.csv
+xlspy extract report.xlsb --sheet Sales --format jsonl --limit 1000 > sales.jsonl
+xlspy diff before.xlsx after.xlsx --json
 ```
 
 `inspect` shows sheet sizes and counts of tables, charts, images, notes and
 conversations. `validate` parses every sheet and exits non-zero on a broken
 file. `convert` rewrites through the workbook model, carrying the objects the
 model supports between XLSX and XLSB.
+
+`extract` streams one worksheet to CSV, JSON lines or a JSON array without
+loading the workbook model, so it stays within bounded memory on large
+sheets; `--sheet`/`--sheet-index` picks the sheet (required when a workbook
+has several), `--formulas` writes formula text instead of cached values and
+`--limit` caps the data rows. Output to a file is published atomically.
+`diff` compares two workbooks cell by cell (cached values), the same way `CI`
+compares golden files: it prints the differing cells (capped by
+`--max-diffs`, all of them counted) and exits `0` when the workbooks match
+and `1` when they differ or cannot be read.
 
 Run commands and examples from the repository root unless stated otherwise.

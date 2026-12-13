@@ -117,10 +117,16 @@ def has_pending_objects(sheet: Any) -> bool:
     )
 
 
+def remember_pivots(sheet: Any) -> None:
+    """Record the loaded pivots by identity, so removals can be told from the rest."""
+    sheet._saved_pivots = list(sheet._pivots)
+
+
 def mark_objects_saved(sheet: Any) -> None:
     from ._drawings import remember_drawing_objects
 
     remember_drawing_objects(sheet)
+    remember_pivots(sheet)
     sheet._saved_object_counts = {name: len(_object_values(sheet, name)) for name in _OBJECT_LISTS}
     sheet._saved_object_signatures = object_signatures(sheet)
     sheet._saved_print_settings = print_settings_for(sheet)

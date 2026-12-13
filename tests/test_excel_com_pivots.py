@@ -213,3 +213,107 @@ def test_excel_lays_out_the_pivot_as_written(tmp_path, excel, name, writer, exte
                 assert isinstance(value, (int, float)), f"{where}: Excel shows {excel_value!r}"
                 assert isinstance(excel_value, (int, float)), f"{where}: Excel shows {excel_value!r}"
                 assert excel_value == pytest.approx(value), where
+
+
+def _pivot_grid(excel, path, sheet):
+    """The first pivot's rendered values as Excel shows them on open (no refresh)."""
+    workbook = _open(excel, path)
+    try:
+        pivot_table = _retry(lambda: workbook.Worksheets(sheet).PivotTables(1))
+        return {
+            "name": _retry(lambda: pivot_table.Name),
+            "field_name": _retry(lambda: pivot_table.DataFields(1).Name),
+            "function": _retry(lambda: pivot_table.DataFields(1).Function),
+            "values": _retry(lambda: pivot_table.TableRange2.Value2),
+        }
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
+def test_excel_reads_an_edited_pivot_without_a_refresh(tmp_path, excel):
+    path = tmp_path / "edited.xlsx"
+    _write(path, {"rows": "Region", "values": "Sales"}, XlsxWriter)
+    book = load_workbook(path)
+    try:
+        pivot = book["Data"].pivots[0]
+        pivot.data_fields[0].function = "average"
+        pivot.data_fields[0].name = "Average Sales"
+        pivot.name = "PivotEdited"
+        book.save(path)
+    finally:
+        book.close()
+
+    info = _pivot_grid(excel, path, "Data")
+    assert info["name"] == "PivotEdited"
+    assert info["field_name"] == "Average Sales"
+    assert info["function"] == -4106  # xlAverage
+    by_label = {row[0]: row[1] for row in info["values"] if row[0] is not None}
+    assert by_label["North"] == pytest.approx(3300 / 3)
+    assert by_label["Grand Total"] == pytest.approx(9100 / 8)
+
+
+def test_xlspy_edits_the_pivot_excel_wrote_and_excel_reads_it_back(tmp_path, excel):
+    path = tmp_path / "excel.xlsx"
+    book = excel.Workbooks.Add()
+    try:
+        sheet = book.Worksheets(1)
+        sheet.Name = "Data"
+        for row_index, row in enumerate(
+            [
+                ["Region", "Quarter", "Sales"],
+                ["North", "Q1", 100],
+                ["South", "Q1", 200],
+                ["North", "Q2", 150],
+            ],
+            start=1,
+        ):
+            for column_index, value in enumerate(row, start=1):
+                sheet.Cells(row_index, column_index).Value = value
+        table = sheet.ListObjects.Add(1, sheet.Range("A1:C4"), None, 1)
+        table.Name = "SalesTable"
+        cache = book.PivotCaches().Add(1, "SalesTable")
+        pivot_table = cache.CreatePivotTable(sheet.Range("A6"), "PivotExcel")
+        pivot_table.PivotFields("Region").Orientation = 1
+        field = pivot_table.PivotFields("Sales")
+        field.Orientation = 4
+        field.Position = 1
+        pivot_table.DataFields(1).Function = -4157  # xlSum
+        book.SaveAs(str(path), 51)
+    finally:
+        book.Close(False)
+
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.name == "PivotExcel"
+        pivot.data_fields[0].function = "average"
+        pivot.data_fields[0].name = "Average Sales"
+        workbook.save(path)
+    finally:
+        workbook.close()
+
+    info = _pivot_grid(excel, path, "Data")
+    assert info["function"] == -4106
+    by_label = {row[0]: row[1] for row in info["values"] if row[0] is not None}
+    assert by_label["North"] == pytest.approx(125.0)
+    assert by_label["South"] == pytest.approx(200.0)
+
+
+def test_excel_opens_the_workbook_after_its_pivot_is_removed(tmp_path, excel):
+    path = tmp_path / "removed.xlsx"
+    _write(path, {"rows": "Region", "values": "Sales"}, XlsxWriter)
+    book = load_workbook(path)
+    try:
+        book["Data"].pivots.pop(0)
+        book.save(path)
+    finally:
+        book.close()
+
+    workbook = _open(excel, path)
+    try:
+        assert workbook.Worksheets("Data").PivotTables().Count == 0
+        assert workbook.Worksheets("Data").Range("A1").Value == "Region"
+        # The report cells went with the pivot.
+        assert workbook.Worksheets("Data").Range("A12").Value is None
+    finally:
+        _retry(lambda: workbook.Close(False))

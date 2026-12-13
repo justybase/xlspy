@@ -6,15 +6,17 @@ aggregated as they go.  The pivot renders its own cells, writes a pivot cache
 without cached records (``saveData="0"``) and sets ``refreshOnLoad="1"``, so
 Excel rebuilds the report from the source table when the file opens.
 
-Only creation is supported, in XLSX and XLSB.  The compact layout accepts one
+Creation is supported, in XLSX and XLSB.  The compact layout accepts one
 row field, at most one column field, optional page (filter) fields and any
-number of value fields.  A loaded workbook keeps its pivot tables as untouched
-parts, as before.
+number of value fields.  A loaded XLSX workbook reads its pivots into
+``LoadedPivotTable`` objects whose value fields, name and style can be edited
+and whose removal deletes the pivot; see ``pivot_reader``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as _dc_field
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, cast
 from datetime import date, datetime
@@ -172,6 +174,133 @@ class PivotValue:
         if self.name is not None:
             return self.name
         return f"{_FUNCTION_LABELS[self.function]} {self.field}"
+
+
+# The subtotal attribute values Excel writes, read back to PivotValue functions.
+_SUBTOTAL_FUNCTIONS = {"count": "count", "average": "average", "min": "min", "max": "max", "sum": "sum"}
+#: Aggregations a loaded pivot may be edited to.
+SUPPORTED_PIVOT_FUNCTIONS = frozenset(_FUNCTIONS)
+
+
+@dataclass(slots=True)
+class LoadedPivotField:
+    """One value field of a loaded pivot: a mutable ``PivotValue`` twin.
+
+    ``field`` is the source column name, ``function`` the aggregation
+    (``sum``, ``count``, ``average``, ``min`` or ``max`` when editable),
+    ``name`` the caption or None for the derived ``Sum of Field`` caption.
+    """
+
+    field: str
+    function: str = "sum"
+    name: str | None = None
+    number_format: str | None = None
+    _num_fmt_id: int | None = _dc_field(default=None, repr=False, compare=False)
+
+    @property
+    def caption(self) -> str:
+        """The field caption as shown in the pivot."""
+        if self.name is not None:
+            return self.name
+        label = _FUNCTION_LABELS.get(self.function.casefold(), self.function)
+        return f"{label} {self.field}"
+
+
+@dataclass(slots=True)
+class LoadedPivotTable:
+    """A pivot table read from a loaded workbook (``ws.pivots``).
+
+    Changing ``name``, ``style``, ``autofit_columns`` or a data field's
+    ``function``/``name``/``field`` and saving rewrites the pivot definition
+    and marks it to refresh on open; Excel rebuilds the report then. Removing
+    the object from ``ws.pivots`` deletes the pivot and its cache parts at
+    save. When ``supports_edit`` is false the pivot is preserved untouched and
+    an attempted edit is refused at save.
+
+    Examples:
+        Change how a loaded pivot summarises its values:
+
+        ```python
+        workbook = load_workbook("report.xlsx")
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields[0].function = "average"
+        pivot.data_fields[0].name = "Average Sales"
+        workbook.save("report.xlsx")
+        ```
+
+    See Also:
+        `PivotTable` for creating a new pivot, and `PivotValue` for value fields.
+    """
+
+    name: str
+    cache_id: int = 0
+    location: str = ""
+    row_fields: tuple[str, ...] = ()
+    col_fields: tuple[str, ...] = ()
+    page_fields: tuple[str, ...] = ()
+    data_fields: list[Any] = _dc_field(default_factory=list)
+    style: str | None = None
+    autofit_columns: bool = False
+    data_caption: str = "Values"
+    source_name: str | None = None
+    source_sheet: str | None = None
+    source_ref: str | None = None
+    _part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _cache_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _records_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _sheet_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _supports_edit: bool = _dc_field(default=True, repr=False, compare=False)
+    _unsupported_reason: str | None = _dc_field(default=None, repr=False, compare=False)
+    _has_hidden_items: bool = _dc_field(default=False, repr=False, compare=False)
+    _field_names: tuple[str, ...] = _dc_field(default=(), repr=False, compare=False)
+    _saved_signature: tuple[Any, ...] | None = _dc_field(default=None, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        self._saved_signature = self._signature()
+
+    @property
+    def supports_edit(self) -> bool:
+        """Whether this pivot's definition may be edited and saved."""
+        return self._supports_edit
+
+    @property
+    def unsupported_reason(self) -> str | None:
+        """Why edits are refused, or None when ``supports_edit``."""
+        return self._unsupported_reason
+
+    @property
+    def filters(self) -> tuple[str, ...]:
+        """The page (filter) fields; an alias of ``page_fields``."""
+        return self.page_fields
+
+    @property
+    def part(self) -> str | None:
+        """The pivot table part this pivot was loaded from, if any."""
+        return self._part
+
+    def _signature(self) -> tuple[Any, ...]:
+        return (
+            self.name,
+            self.style,
+            bool(self.autofit_columns),
+            self.data_caption,
+            tuple(
+                (
+                    getattr(item, "field", None),
+                    str(getattr(item, "function", "")).casefold(),
+                    getattr(item, "name", None),
+                    getattr(item, "number_format", None),
+                    getattr(item, "_num_fmt_id", None),
+                )
+                for item in self.data_fields
+            ),
+        )
+
+    def _is_edited(self) -> bool:
+        return self._saved_signature is not None and self._signature() != self._saved_signature
+
+    def _mark_saved(self) -> None:
+        self._saved_signature = self._signature()
 
 
 def _pivot_axis_fields(value: Any, name: str) -> tuple[str, ...]:
@@ -767,7 +896,7 @@ class PivotRender:
     end_col: int = 0
     pivot_id: int = 0
     cache_id: int = 0
-    numfmt_ids: list[int | None] = field(default_factory=list)
+    numfmt_ids: list[int | None] = _dc_field(default_factory=list)
 
     @property
     def pivot(self) -> PivotTable:

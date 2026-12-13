@@ -13,16 +13,17 @@ first message; xlspy accepts the same one-level model.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
 import datetime as _datetime
+import posixpath
 import re
 from typing import Any
 import uuid
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
 
-from ._metadata import MAIN, PKG_REL, append_child, cell_ref, element_pattern, namespace_of, xml_text
+from ._metadata import CT, MAIN, PKG_REL, append_child, cell_ref, element_bytes, element_pattern, namespace_of, xml_text
 from ._safe_xml import fromstring as safe_fromstring
 from ._text import check_cell_text, xstring_escape, xstring_unescape, xml_space_attribute
 from .comments import Comment, _fragment_node, rels_path, resolve_part
@@ -561,3 +562,140 @@ def add_relationship(
     rid = f"rId{index}"
     ET.SubElement(root, f"{{{PKG_REL}}}Relationship", {"Id": rid, "Type": rel_type, "Target": target})
     return rid
+
+
+def threaded_companion_changes(
+    changes: Mapping[str, ThreadedComment | None],
+    existing_comments: Mapping[str, Comment],
+) -> dict[str, Comment | None]:
+    """The classic notes that link the changed conversations to their cells."""
+    companion_changes: dict[str, Comment | None] = {}
+    for ref, thread in changes.items():
+        current = existing_comments.get(ref)
+        if thread is None:
+            if current is not None and is_threaded_companion(current):
+                companion_changes[ref] = None
+        else:
+            companion_changes[ref] = classic_companion(thread)
+    return companion_changes
+
+
+def write_threaded_part(
+    *,
+    sheet_path: str,
+    names: set[str],
+    relationships: ET.Element,
+    threaded: tuple[str, str] | None,
+    updated_threads: Mapping[str, ThreadedComment],
+    updated_data: bytes | None,
+    types: ET.Element,
+    updates: MutableMapping[str, Any],
+    removed: list[str],
+) -> None:
+    """Write, create or drop one sheet's threaded-comment part in a staged package.
+
+    Shared by both updaters: the part itself is XML in XLSX and XLSB alike, so
+    only the caller's sheet part and relationships differ.
+    """
+    if updated_threads:
+        if threaded is not None:
+            tp = threaded[0]
+        else:
+            index = 1
+            while f"xl/threadedComments/threadedComment{index}.xml" in names:
+                index += 1
+            tp = f"xl/threadedComments/threadedComment{index}.xml"
+            add_relationship(
+                relationships,
+                rel_type=THREADED_REL,
+                target=posixpath.relpath(tp, posixpath.dirname(sheet_path)),
+                used_ids={rid for relationship in relationships if (rid := relationship.get("Id")) is not None},
+            )
+        updates[tp] = updated_data
+        if not any(node.get("PartName") == "/" + tp for node in types):
+            ET.SubElement(
+                types,
+                f"{{{CT}}}Override",
+                {"PartName": "/" + tp, "ContentType": THREADED_COMMENTS_TYPE},
+            )
+        return
+    if threaded is None:
+        return
+    tp, rid = threaded
+    for relationship in list(relationships):
+        if relationship.get("Id") == rid:
+            relationships.remove(relationship)
+    removed.append(tp)
+    for node in list(types):
+        if node.get("PartName") == "/" + tp:
+            types.remove(node)
+
+
+def write_people_part(
+    *,
+    get: Callable[[str], bytes],
+    sheet_paths: Iterable[str],
+    sheet_path: str,
+    names: Collection[str],
+    people: Mapping[str, Person],
+    people_part: tuple[str, str] | None,
+    updated_threads: Mapping[str, ThreadedComment],
+    types: ET.Element,
+    updates: MutableMapping[str, Any],
+    removed: list[str],
+    workbook_rels_path: str,
+) -> None:
+    """Write the workbook people used by every sheet, or drop the part.
+
+    ``workbook_rels_path`` is ``xl/_rels/workbook.xml.rels`` for XLSX/XLSM and
+    ``xl/_rels/workbook.bin.rels`` for XLSB; everything else is identical.
+    """
+    all_threads = list(updated_threads.values())
+    for other_path in sheet_paths:
+        if other_path == sheet_path:
+            continue
+        other_threaded = find_threaded_part(get, names, other_path)
+        if other_threaded is not None:
+            all_threads.extend(read_threaded_comments(get(other_threaded[0]), people).values())
+    required_people = collect_people(all_threads)
+    if required_people:
+        if people_part is None:
+            person_path = PERSONS_PART
+            workbook_root = (
+                safe_fromstring(get(workbook_rels_path))
+                if workbook_rels_path in names
+                else ET.Element(f"{{{PKG_REL}}}Relationships")
+            )
+            add_relationship(
+                workbook_root,
+                rel_type=PERSON_REL,
+                target="persons/person.xml",
+                used_ids={rid for relationship in workbook_root if (rid := relationship.get("Id")) is not None},
+            )
+            updates[workbook_rels_path] = element_bytes(workbook_root)
+        else:
+            person_path = people_part[0]
+        updates[person_path] = persons_xml(required_people)
+        if not any(node.get("PartName") == "/" + person_path for node in types):
+            ET.SubElement(
+                types,
+                f"{{{CT}}}Override",
+                {"PartName": "/" + person_path, "ContentType": PERSONS_TYPE},
+            )
+        return
+    if people_part is None:
+        return
+    person_path, person_rid = people_part
+    if workbook_rels_path in names:
+        workbook_root = safe_fromstring(get(workbook_rels_path))
+        for relationship in list(workbook_root):
+            if relationship.get("Id") == person_rid:
+                workbook_root.remove(relationship)
+        if len(workbook_root):
+            updates[workbook_rels_path] = element_bytes(workbook_root)
+        else:
+            removed.append(workbook_rels_path)
+    removed.append(person_path)
+    for node in list(types):
+        if node.get("PartName") == "/" + person_path:
+            types.remove(node)

@@ -443,7 +443,7 @@ report.
 | Print settings, print area, titles, breaks, headers | Yes | Yes |
 | Row and column groups (`row_groups`, `column_groups`) | Yes | Yes |
 | Classic cell notes (`Comment`) | Yes | Yes |
-| Microsoft 365 threaded comments (`ThreadedComment`) | Yes (read/write) | Read and preserve |
+| Microsoft 365 threaded comments (`ThreadedComment`) | Yes (read/write) | Read; edit via `XlsbUpdater` or a loaded workbook (the writer refuses new conversations) |
 | User-defined names, sheet/workbook protection | Yes | Yes |
 | Ignored error checks (`IgnoredError`) | Yes | Yes |
 | Formula text reading (`data_only=False`) | Yes | Yes (supported BIFF12 tokens below) |
@@ -464,6 +464,7 @@ report.
 | Table slicers (`Slicer`) | Yes | Yes |
 | Headings, zero values, right-to-left (`show_row_col_headers`, `show_zero_values`, `right_to_left`) | Yes | Yes |
 | Pivot tables (`PivotTable`, compact layout) | Yes | Yes (no dates, booleans or NaN in the fields) |
+| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Preserved only |
 | Pivot-table slicers, timelines | No | No |
 
 ## Pivot tables (XLSX and XLSB)
@@ -522,9 +523,34 @@ written with `write_sheet` (an empty list is enough).
 - **XLSB:** the same pivots as binary parts (the records were mapped from files
   Excel saved). The fields a pivot reads cannot hold dates, booleans or NaN: a
   `ValueError` names the field, and XLSX takes those.
-- **Not included:** layouts beyond the compact form, and changes to pivot tables
-  already in a loaded workbook (XLSX or XLSB), which are kept as they are. Removing a
-  loaded sheet that holds a pivot table is refused.
+- **Not included:** layouts beyond the compact form, and editing pivot tables
+  in a loaded XLSB workbook (their parts are preserved). Removing a loaded
+  sheet that holds a pivot table is refused in the updaters; in a workbook
+  loaded with `load_workbook()` the pivot goes with its sheet (see the
+  workbook model guide).
+
+### Editing a loaded pivot table
+
+`load_workbook()` reads an XLSX workbook's pivots into `ws.pivots` as
+`LoadedPivotTable` objects. Each value field is a `LoadedPivotField`
+(`field`, `function`, `name`, `number_format`); changing a function, caption
+or number format — or replacing the entry with a `PivotValue` — plus the
+pivot's `name`, `style` and `autofit_columns` are saved by rewriting the
+pivot definition, and the report's value cells are recomputed from the source
+table for the compact layouts above. Removing the object from `ws.pivots`
+deletes the pivot, its cache and its report cells at save:
+
+```python
+workbook = load_workbook("report.xlsx")
+pivot = workbook["Data"].pivots[0]
+pivot.data_fields[0].function = "average"
+pivot.data_fields[0].name = "Average Sales"
+workbook.save("report.xlsx")
+```
+
+Adding or removing value fields and editing pivots with calculated or grouped
+fields raises `UnsupportedFeatureError` at save instead of writing a pivot
+Excel would repair.
 
 ## Comments and template metadata (XLSX/XLSM/XLSB)
 
@@ -564,9 +590,11 @@ with XlsxWriter("review.xlsx") as writer:
 `XlsxWriter` writes the conversation and the classic note Excel uses to link
 it to the cell. Excel hides that companion note, so `Cell.comment` and
 `get_comments()` return only real classic notes. A cell holds either a note or
-a conversation, not both. Threaded comments are XLSX/XLSM only: `XlsbWriter`
-refuses the option, while XLSB readers and the XLSB updater can read and
-preserve existing conversations.
+a conversation, not both. `XlsbWriter` refuses the option for new workbooks,
+but the conversation parts are the same XML parts in an XLSB package, so
+`XlsbUpdater.set_threaded_comments()` — and a loaded XLSB workbook's
+`Cell.threaded_comment` — edit existing conversations there too, companion
+notes included.
 
 For binary workbooks use `XlsbWriter("review.xlsb")`; the same metadata API
 is available. `comments` is also accepted by `write_dataframe()`, `to_xlsx()`

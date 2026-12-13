@@ -65,8 +65,14 @@ from .threaded_comments import (
     classic_comments_only,
     find_person_part,
     find_threaded_part,
+    is_threaded_companion,
+    normalize_threaded_comments,
     read_persons,
     read_threaded_comments,
+    threaded_comments_xml,
+    threaded_companion_changes,
+    write_people_part,
+    write_threaded_part,
 )
 from .excel_dates import datetime_to_serial
 from .formulas import ArrayFormula, DataTableFormula, Formula
@@ -298,10 +304,141 @@ class XlsbEditMixin(SheetEditMixin):
         self._apply_parts(updates, removed)
 
     def set_threaded_comments(self, sheet_name: str, comments: Mapping[str, ThreadedComment | None]) -> None:
-        """Editing Excel 365 conversations in XLSB is not supported."""
-        raise UnsupportedFeatureError(
-            "XLSB workbooks keep threaded comments for reading only; save as XLSX to edit them"
+        """Set selected Excel 365 conversations; None removes a conversation.
+
+        The parts are the same XML parts an XLSX workbook carries; the classic
+        companion notes are the binary comments part of this format, linked
+        from the sheet by its legacy-drawing record. Everything else mirrors
+        the XLSX updater.
+        """
+        path, data = self._sheet_bin(sheet_name)
+        changes = normalize_threaded_comments(comments, allow_none=True)
+        if not changes:
+            return
+        check_merged_refs(data, [ref for ref, value in changes.items() if value is not None])
+        names = set(self._package.names())
+        legacy = [read_wide(p)[0] for r, p in records(data) if r.record_id == LEGACY_DRAWING]
+        if len(legacy) > 1:
+            raise ValueError("unsupported legacy drawing relationship")
+        legacy_rid: str | None = legacy[0] if legacy else None
+        rp, relationships, parts = find_comment_parts(self._package.get, names, path, legacy_rid)
+        existing_comments = parse_comments(self._package.get(parts["comments"][0]))[0] if "comments" in parts else {}
+        classic_notes = {
+            ref: comment for ref, comment in existing_comments.items() if not is_threaded_companion(comment)
+        }
+        replaced = [ref for ref, thread in changes.items() if thread is not None and ref in classic_notes]
+        if replaced:
+            raise ValueError(f"a threaded comment cannot replace the classic note on {replaced[0]}")
+
+        threaded = find_threaded_part(self._package.get, names, path)
+        people_part = find_person_part(self._package.get, names, "xl/workbook.bin")
+        people = read_persons(self._package.get(people_part[0])) if people_part is not None else {}
+        current_threads = read_threaded_comments(self._package.get(threaded[0]), people) if threaded is not None else {}
+        updated_threads = dict(current_threads)
+        for ref, thread in changes.items():
+            if thread is None:
+                updated_threads.pop(ref, None)
+            else:
+                updated_threads[ref] = thread
+        updated_data = None
+        if updated_threads:
+            updated_data, _ = threaded_comments_xml(
+                updated_threads,
+                existing=self._package.get(threaded[0]) if threaded is not None else None,
+                changed=set(changes),
+                persons=people,
+                scope=path,
+            )
+
+        updates: dict[str, Any] = {}
+        removed: list[str] = []
+        types = safe_fromstring(self._package.get("[Content_Types].xml"))
+        companion_changes = threaded_companion_changes(changes, existing_comments)
+        if companion_changes:
+            data = self._write_xlsb_threaded_companions(
+                path, data, parts, relationships, names, legacy_rid, types, updates, removed, companion_changes
+            )
+            updates[path] = data
+        write_threaded_part(
+            sheet_path=path,
+            names=names,
+            relationships=relationships,
+            threaded=threaded,
+            updated_threads=updated_threads,
+            updated_data=updated_data,
+            types=types,
+            updates=updates,
+            removed=removed,
         )
+        write_people_part(
+            get=self._package.get,
+            sheet_paths=self._sheets.values(),
+            sheet_path=path,
+            names=names,
+            people=people,
+            people_part=people_part,
+            updated_threads=updated_threads,
+            types=types,
+            updates=updates,
+            removed=removed,
+            workbook_rels_path="xl/_rels/workbook.bin.rels",
+        )
+        if len(relationships):
+            updates[rp] = ET.tostring(relationships, encoding="utf-8")
+        elif rp in names:
+            removed.append(rp)
+        updates["[Content_Types].xml"] = ET.tostring(types, encoding="utf-8")
+        self._apply_parts(updates, removed)
+
+    def _write_xlsb_threaded_companions(
+        self,
+        path: str,
+        data: bytes,
+        parts: dict[str, tuple[str, str]],
+        relationships: Any,
+        names: set[str],
+        legacy_rid: str | None,
+        types: Any,
+        updates: dict[str, Any],
+        removed: list[str],
+        companion_changes: Mapping[str, Comment | None],
+    ) -> bytes:
+        """Write the binary companion notes; returns the sheet bytes after the legacy record."""
+        if legacy_rid is not None and "vmlDrawing" not in parts:
+            raise ValueError("unsupported legacy drawing relationship")
+        for other_path in self._sheets.values():
+            if other_path == path:
+                continue
+            other_parts = comment_part_targets(self._package.get, names, other_path)
+            if any(value[0] in other_parts for value in parts.values()):
+                raise ValueError("comment/VML parts shared by sheets cannot be edited")
+        edit = NotePartsEdit(path, relationships, parts, names)
+        cp = edit.ensure("comments", "xl/comments", "comment", "bin")
+        vp = edit.ensure("vmlDrawing", "xl/drawings", "commentsDrawing", "vml")
+        note_data = comments_bin(companion_changes, self._package.get(cp) if cp in names else None, part=cp)
+        drawing = vml_xml(companion_changes, self._package.get(vp) if vp in names else None)
+        remaining = parse_comments(note_data)[0]
+        if remaining:
+            updates[cp] = note_data
+            if not any(node.get("PartName") == "/" + cp for node in types):
+                ET.SubElement(types, f"{{{CT}}}Override", {"PartName": "/" + cp, "ContentType": _XLSB_COMMENTS_TYPE})
+        else:
+            edit.drop(cp, "comments", types, updates, removed)
+        if any(node.tag == f"{{{V}}}shape" for node in safe_fromstring(drawing).iter()):
+            updates[vp] = drawing
+            if not any(node.get("PartName") == "/" + vp or node.get("Extension") == "vml" for node in types):
+                ET.SubElement(types, f"{{{CT}}}Override", {"PartName": "/" + vp, "ContentType": VML_TYPE})
+            if not legacy_rid:
+                data = replace_records(
+                    data,
+                    {LEGACY_DRAWING},
+                    build_record(LEGACY_DRAWING, wide_string(parts["vmlDrawing"][1])),
+                    before=(0x228, 0x229, 0x27F, 0x294, 0x82),
+                )
+        else:
+            edit.drop(vp, "vmlDrawing", types, updates, removed)
+            data = replace_records(data, {LEGACY_DRAWING}, before=(0x82,))
+        return data
 
     def _context(self, workbook: bytes | None, parts: Callable[[str], bytes | None] | None = None) -> FormulaContext:
         """A formula context over ``workbook`` whose structured references see this package's tables."""

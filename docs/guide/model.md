@@ -156,6 +156,7 @@ silently.
 | Conditional formatting | yes | yes | yes ⁴ | yes ⁴ |
 | Tables | yes | yes | yes | yes ⁵ |
 | Charts, images | yes | add, edit ⁶ | yes | add, remove |
+| Pivot tables | yes | edit, remove ⁸ | preserved | preserved |
 | Auto filter range | yes | yes | yes | yes ⁷ |
 | Document properties | yes | yes | yes | yes |
 | Add, remove, rename and reorder sheets | yes | yes | yes | yes |
@@ -204,6 +205,23 @@ workbooks: the range, direction, case sensitivity, sort method and
 value/cell-colour/font-colour/icon conditions (icon needs `iconSet` and `iconId`;
 `3Stars`/`3Triangles`/`5Boxes` use `BrtBeginSortCond14`). A worksheet-level sort
 state (Data > Sort without a filter) is not part of the model.
+
+⁸ A loaded XLSX pivot appears in `ws.pivots` as a `LoadedPivotTable`: its row,
+column and page fields, value fields, style and source. Changing a value
+field's aggregation, caption or number format (or replacing it with a
+`PivotValue`), the pivot's name, style or autofit setting, then saving rewrites
+the pivot definition and refreshes its report: for the compact layouts the
+writers render (one row field, at most one column field, no hidden items) the
+value cells are recomputed from the source table in the model, so other
+readers do not show stale totals; wider layouts keep their cells and Excel
+rebuilds the report on its next pivot refresh. Removing a pivot from
+`ws.pivots` deletes its part, its cache (unless another pivot shares it) and
+its report cells. Adding or removing value fields, pivots with calculated or
+grouped fields, `'show values as'` calculations and unsupported aggregations
+raise `UnsupportedFeatureError` at save, before anything is written. Removing
+a sheet that holds a pivot takes the pivot with it; removing the sheet a
+pivot on another sheet reads from is refused. XLSB pivots are preserved
+untouched.
 
 Where a loaded XLSB refuses an edit, `XlsbUpdater` may support it, or the
 workbook can be built with `Workbook()` and saved as `.xlsb`.

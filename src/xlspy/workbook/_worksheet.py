@@ -123,6 +123,8 @@ class Worksheet:
         self._data_validations = DataValidationList()
         self._tables = TableList()
         self._charts: list[Chart] = []
+        self._pivots: list[Any] = []
+        self._saved_pivots: list[Any] | None = None
         self._images: list[Image] = []
         self._drawing_sources: list[tuple[str, int, Any]] = []
         self._saved_drawing_objects: list[Any] | None = None
@@ -481,6 +483,11 @@ class Worksheet:
     def charts(self) -> list[Chart]:
         """The charts on the sheet, new and loaded."""
         return self._charts
+
+    @property
+    def pivots(self) -> list[Any]:
+        """The pivot tables loaded from the sheet (XLSX); remove one to delete it at save."""
+        return self._pivots
 
     @property
     def images(self) -> list[Image]:

@@ -23,7 +23,7 @@ from ._xlsb_tables import plan_tables, sync_tables
 if TYPE_CHECKING:
     from ._workbook import Workbook
     from ._worksheet import Worksheet
-from ._objects import _object_values, check_unread, object_signatures
+from ._objects import _object_values, check_unread, object_signatures, remember_pivots
 from ._xlsb_layout import changed_groups, layout_state, patch_layout, save_builtin_names
 
 
@@ -43,6 +43,7 @@ def remember_saved_state(sheet: Worksheet) -> None:
     sheet._saved_table_objects = list(sheet.tables)
     sheet._saved_layout = layout_state(sheet)
     remember_drawing_objects(sheet)
+    remember_pivots(sheet)
 
 
 def remember_workbook_state(workbook: Workbook) -> None:
@@ -334,6 +335,14 @@ def _save_sheet(sheet: Worksheet, updater: Any) -> None:
             comments[ref] = cell.comment if cell is not None else None
     if comments:
         updater.set_comments(sheet.title, comments)
+    threads: dict[str, Any] = {}
+    if new:
+        threads = dict(sheet._threaded_comments)
+    else:
+        for ref in _in_sheet_order(sheet._dirty_threaded_comments):
+            threads[ref] = sheet._threaded_comments.get(ref)
+    if threads:
+        updater.set_threaded_comments(sheet.title, threads)
 
 
 def save_loaded_xlsb(workbook: Workbook, filename: Any) -> None:

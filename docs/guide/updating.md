@@ -125,10 +125,11 @@ updater.reorder_sheets(["Summary", "Current", "Notes"])
 updater.set_active_sheet(0)
 ```
 
-Removing a sheet is refused when it is the last one or holds pivot tables or
-table slicers; those caches are workbook-level and rebuilding them is outside
-the updater's scope. Removing a worksheet also removes the comments, drawings,
-charts and tables that only it referred to.
+Removing a sheet with an updater is refused when it is the last one or holds
+pivot tables or table slicers; those caches are workbook-level and rebuilding
+them is outside the updater's scope (a loaded workbook removes a pivot with
+its sheet instead — see the workbook model guide). Removing a worksheet also
+removes the comments, drawings, charts and tables that only it referred to.
 
 When a pivot cache is present, keep the source column schema (column order and
 count) unchanged; changing the schema requires rebuilding the pivot cache and

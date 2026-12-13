@@ -2,7 +2,7 @@
 
 import pytest
 
-from xlspy import ThreadedComment, XlsxWriter, load_workbook
+from xlspy import ThreadedComment, XlsbUpdater, XlsxWriter, load_workbook
 
 pytestmark = pytest.mark.com
 
@@ -80,3 +80,33 @@ def test_xlspy_reads_the_xlsb_thread_excel_wrote(tmp_path, excel):
         assert thread.replies[0].text == "XLSB reply"
     finally:
         loaded.close()
+
+
+def test_xlspy_edits_the_xlsb_thread_excel_wrote_and_excel_reads_it_back(tmp_path, excel):
+    path = tmp_path / "excel-edit.xlsb"
+    book = excel.Workbooks.Add()
+    try:
+        sheet = book.Worksheets(1)
+        sheet.Name = "Data"
+        root = sheet.Range("A1").AddCommentThreaded("Written by Excel")
+        root.AddReply("A reply")
+        book.SaveAs(str(path), XL_XLSB)
+    finally:
+        book.Close(False)
+
+    with XlsbUpdater(path) as updater:
+        current = updater.get_threaded_comments("Data")["A1"]
+        edited = ThreadedComment("Edited by xlspy", "Jan", id=current.id)
+        edited.reply("Reply edited", "Ola")
+        updater.set_threaded_comments("Data", {"A1": edited, "B2": ThreadedComment("Added by xlspy", "Ewa")})
+        updater.save()
+
+    book = excel.Workbooks.Open(str(path))
+    try:
+        sheet = book.Worksheets("Data")
+        assert sheet.Range("A1").CommentThreaded.Text() == "Edited by xlspy"
+        assert sheet.Range("A1").CommentThreaded.Replies(1).Text() == "Reply edited"
+        assert sheet.Range("B2").CommentThreaded.Text() == "Added by xlspy"
+        assert sheet.Range("A1").Comment is None
+    finally:
+        book.Close(False)

@@ -91,6 +91,119 @@ def test_convert_rejects_bad_destination(tmp_path, capsys):
     assert "same file" in capsys.readouterr().err
 
 
+def _data_book(path):
+    with XlsxWriter(path) as book:
+        book.add_sheet("Data")
+        book.write_sheet([["A", "B"], [1, "x"], [2, "y"]])
+        book.add_sheet("Other")
+        book.write_sheet([["z"]])
+    return path
+
+
+def test_extract_csv_to_file(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    output = tmp_path / "out.csv"
+    assert main(["extract", str(source), "--sheet", "Data", "-o", str(output)]) == 0
+    lines = output.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "A,B"
+    assert lines[1].startswith("1")
+    assert "Extracted 2 rows" in capsys.readouterr().err
+
+
+def test_extract_jsonl_stdout(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["extract", str(source), "--sheet", "Data", "--format", "jsonl"]) == 0
+    out = capsys.readouterr().out
+    rows = [json.loads(line) for line in out.splitlines()]
+    assert rows == [{"A": 1.0, "B": "x"}, {"A": 2.0, "B": "y"}]
+
+
+def test_extract_requires_sheet_when_several(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["extract", str(source), "--format", "csv"]) == 1
+    assert "several sheets" in capsys.readouterr().err
+
+
+def test_extract_limit_and_no_header(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["extract", str(source), "--sheet", "Data", "--format", "jsonl", "--no-header", "--limit", "1"]) == 0
+    out = capsys.readouterr().out
+    assert json.loads(out) == ["A", "B"]
+
+
+def test_extract_rejects_output_over_source(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["extract", str(source), "--sheet", "Data", "-o", str(source)]) == 1
+    assert "same file" in capsys.readouterr().err
+
+
+def test_diff_same_file(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["diff", str(source), str(source)]) == 0
+    assert "0 difference" in capsys.readouterr().out
+
+
+def test_diff_reports_cells(tmp_path, capsys):
+    left = _data_book(tmp_path / "left.xlsx")
+    with XlsxWriter(tmp_path / "right.xlsx") as book:
+        book.add_sheet("Data")
+        book.write_sheet([["A", "B"], [9, "x"], [2, "CHANGED"]])
+        book.add_sheet("Other")
+        book.write_sheet([["z"]])
+    right = tmp_path / "right.xlsx"
+    assert main(["diff", str(left), str(right), "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["differences"] == 2
+    cells = {(entry["sheet"], entry["cell"]) for entry in payload["shown"]}
+    assert cells == {("Data", "A2"), ("Data", "B3")}
+    assert main(["diff", str(left), str(right)]) == 1
+    out = capsys.readouterr().out
+    assert "Data!A2" in out and "2 difference" in out
+
+
+def test_diff_missing_sheet(tmp_path, capsys):
+    left = _data_book(tmp_path / "left.xlsx")
+    with XlsxWriter(tmp_path / "right.xlsx") as book:
+        book.add_sheet("Data")
+        book.write_sheet([["A", "B"], [1, "x"], [2, "y"]])
+    assert main(["diff", str(left), str(tmp_path / "right.xlsx"), "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["differences"] == 1
+    assert payload["shown"][0]["sheet"] == "Other"
+
+
+def test_extract_json_array_and_sheet_index(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["extract", str(source), "--sheet-index", "1", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out) == []  # one header row, no data rows
+
+
+def test_extract_formulas(tmp_path, capsys):
+    from xlspy import Formula
+
+    path = tmp_path / "formulas.xlsx"
+    with XlsxWriter(path) as book:
+        book.add_sheet("Data")
+        book.write_sheet([["A", "B"], [1, Formula("A2*2", value=2)]])
+    assert main(["extract", str(path), "--format", "jsonl", "--formulas"]) == 0
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert rows[0]["B"] == "=A2*2"
+
+
+def test_diff_sheet_and_max_diffs(tmp_path, capsys):
+    left = _data_book(tmp_path / "left.xlsx")
+    with XlsxWriter(tmp_path / "right.xlsx") as book:
+        book.add_sheet("Data")
+        book.write_sheet([["A", "B"], [9, "x"], [8, "y"]])
+        book.add_sheet("Other")
+        book.write_sheet([["z"]])
+    right = tmp_path / "right.xlsx"
+    assert main(["diff", str(left), str(right), "--sheet", "Data", "--max-diffs", "1"]) == 1
+    out = capsys.readouterr().out
+    assert "Data!A2" in out and "1 more difference" in out
+    assert main(["diff", str(left), str(right), "--sheet", "Other"]) == 0
+
+
 def test_missing_command_is_a_usage_error():
     with pytest.raises(SystemExit) as error:
         main([])

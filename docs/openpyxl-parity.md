@@ -244,6 +244,15 @@ Usability gap fixes, each covered by `tests/test_openpyxl_model_parity.py`:
   The builder has combined charts, a secondary axis, trendlines and error bars; data tables
   remain. New chartsheets go after the other sheets.
 
+**Pivot tables and threaded comments — 0.17.0**
+- Loaded XLSX pivots are read into `ws.pivots` (`LoadedPivotTable`): value-field
+  aggregation, caption and number format, pivot name, style and autofit are
+  editable, removing a pivot deletes its parts and report cells, and removing
+  its sheet takes it along. Compact-layout reports are recomputed at save.
+  Calculated/grouped fields and field additions/removals are refused.
+- Threaded comments are edited in XLSB too (`XlsbUpdater`), not only read;
+  `XlsbWriter` still refuses new conversations.
+
 **Long tail**
 - Ignored errors and pivot tables are supported; external links are read-only.
   OLE/controls, phonetics, sheet backgrounds, and custom/built-in table styles

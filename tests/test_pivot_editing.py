@@ -1,0 +1,351 @@
+"""Editing pivot tables loaded from an XLSX workbook: read, patch, remove."""
+
+import io
+import zipfile
+
+import pytest
+
+from xlspy import (
+    ExcelReader,
+    ExcelTable,
+    PivotTable,
+    PivotValue,
+    UnsupportedFeatureError,
+    XlsxWriter,
+    load_workbook,
+)
+
+ROWS = [
+    ["Region", "Quarter", "Sales", "Units"],
+    ["North", "Q1", 100, 2],
+    ["South", "Q1", 200, 3],
+    ["North", "Q2", 150, 1],
+    ["South", "Q2", 250, 4],
+]
+
+
+def make_pivot_book(path, *, location="A7", sheet=None, values=None):
+    table = ExcelTable("SalesTable", "A1:D5")
+    with XlsxWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[
+                PivotTable(
+                    source=table,
+                    rows="Region",
+                    columns="Quarter",
+                    values=values or [PivotValue("Sales", "sum", number_format="#,##0")],
+                    location=location,
+                    sheet=sheet,
+                )
+            ],
+        )
+        if sheet:
+            writer.add_sheet(sheet)
+            writer.write_sheet([])
+    return path
+
+
+def pivot_parts(path):
+    with zipfile.ZipFile(path) as archive:
+        return [name for name in archive.namelist() if "pivot" in name]
+
+
+def test_loaded_pivot_is_read_into_the_model(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        pivots = workbook["Data"].pivots
+        assert len(pivots) == 1
+        pivot = pivots[0]
+        assert pivot.name == "PivotTable1"
+        assert pivot.cache_id == 1
+        assert pivot.row_fields == ("Region",)
+        assert pivot.col_fields == ("Quarter",)
+        assert pivot.page_fields == ()
+        assert pivot.filters == ()
+        assert [(d.field, d.function) for d in pivot.data_fields] == [("Sales", "sum")]
+        assert pivot.data_fields[0].number_format == "#,##0"
+        assert pivot.source_name == "SalesTable"
+        assert pivot.supports_edit is True
+        assert pivot.part == "xl/pivotTables/pivotTable1.xml"
+    finally:
+        workbook.close()
+
+
+def test_noop_save_keeps_pivot_parts(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    before = {name: zipfile.ZipFile(path).read(name) for name in pivot_parts(path)}
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"]["F1"] = "note"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    after = {name: zipfile.ZipFile(path).read(name) for name in pivot_parts(path)}
+    assert after == before
+
+
+def test_editing_aggregation_and_caption_rerenders_values(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields[0].function = "average"
+        pivot.data_fields[0].name = "Average Sales"
+        pivot.name = "PivotRenamed"
+        pivot.style = "PivotStyleMedium9"
+        workbook.save(path)
+    finally:
+        workbook.close()
+
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.name == "PivotRenamed"
+        assert pivot.style == "PivotStyleMedium9"
+        assert pivot.data_fields[0].function == "average"
+        assert pivot.data_fields[0].name == "Average Sales"
+    finally:
+        workbook.close()
+
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    # Location A7 with one row + one column field and one value: the report
+    # occupies rows 7-11 (1-based), North average total is (100+150)/2.
+    assert rows[6][0] == "Average Sales"
+    assert rows[8][3] == 125.0
+    assert rows[10][1] == 150.0  # Grand Total Q1 average = (100+200)/2
+
+
+def test_removing_a_pivot_deletes_its_parts_and_report(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].pivots.pop(0)
+        workbook.save(path)
+    finally:
+        workbook.close()
+    assert pivot_parts(path) == []
+    workbook = load_workbook(path)
+    try:
+        assert workbook["Data"].pivots == []
+        # The source table is untouched; the report cells are cleared.
+        assert workbook["Data"]["A1"].value == "Region"
+        assert workbook["Data"]["A7"].value is None
+    finally:
+        workbook.close()
+
+
+def test_removing_the_sheet_holding_a_pivot_removes_both(tmp_path):
+    # The pivot sits on Summary; removing Summary takes the pivot with it.
+    path = make_pivot_book(tmp_path / "book.xlsx", sheet="Summary")
+    workbook = load_workbook(path)
+    try:
+        workbook.remove(workbook["Summary"])
+        workbook.save(path)
+    finally:
+        workbook.close()
+    assert pivot_parts(path) == []
+    workbook = load_workbook(path)
+    try:
+        assert workbook.sheetnames == ["Data"]
+    finally:
+        workbook.close()
+
+
+def test_removing_a_pivot_source_sheet_is_refused(tmp_path):
+    # The pivot sits on Summary but reads the table on Data.
+    path = make_pivot_book(tmp_path / "book.xlsx", location="A3", sheet="Summary")
+    workbook = load_workbook(path)
+    try:
+        workbook.remove(workbook["Data"])
+        with pytest.raises(UnsupportedFeatureError, match="source of pivot"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+
+
+def test_editing_number_format(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].pivots[0].data_fields[0].number_format = "0.00"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        assert workbook["Data"].pivots[0].data_fields[0].number_format == "0.00"
+    finally:
+        workbook.close()
+
+
+def test_adding_a_value_field_is_refused(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        from xlspy import LoadedPivotField
+
+        pivot.data_fields.append(LoadedPivotField("Units", "sum"))
+        with pytest.raises(UnsupportedFeatureError, match="value fields"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+
+
+def test_unknown_aggregation_is_refused(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].pivots[0].data_fields[0].function = "product"
+        with pytest.raises(ValueError, match="function must be one of"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+
+
+def test_pivot_value_replacement_is_accepted(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields[0] = PivotValue("Units", "max", name="Max Units")
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        field = workbook["Data"].pivots[0].data_fields[0]
+        assert (field.field, field.function, field.name) == ("Units", "max", "Max Units")
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[8][1] == 2  # North Q1 max Units
+
+
+def _patch_part(path, part, transform):
+    """Rewrite ``part`` inside the zip at ``path`` with ``transform(bytes) -> bytes``."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(path) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == part:
+                data = transform(data)
+            target.writestr(item, data)
+    path.write_bytes(out.getvalue())
+
+
+def test_editing_source_data_rerenders_the_new_shape(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        # A new row item (East) changes the report's height at save.
+        workbook["Data"]["A5"] = "East"
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields[0].function = "average"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    labels = [row[0] for row in rows[6:12]]
+    assert labels[2] == "East"
+    assert rows[11][0] == "Grand Total"
+    assert rows[11][3] == 175.0  # all Sales averaged: 700/4
+
+
+def test_style_is_inserted_when_the_definition_has_none(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+
+    def drop_style(data):
+        import re
+
+        return re.sub(rb"<pivotTableStyleInfo[^>]*/>", b"", data, count=1)
+
+    _patch_part(path, "xl/pivotTables/pivotTable1.xml", drop_style)
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.style is None
+        pivot.style = "PivotStyleMedium9"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        assert workbook["Data"].pivots[0].style == "PivotStyleMedium9"
+    finally:
+        workbook.close()
+
+
+def _range_source_book(path):
+    make_pivot_book(path)
+
+    def by_range(data):
+        return data.replace(b'<worksheetSource name="SalesTable"/>', b'<worksheetSource sheet="Data" ref="A1:D5"/>')
+
+    _patch_part(path, "xl/pivotCache/pivotCacheDefinition1.xml", by_range)
+    return path
+
+
+def test_pivot_with_a_range_source_rerenders(tmp_path):
+    path = _range_source_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.source_sheet == "Data"
+        assert pivot.source_ref == "A1:D5"
+        pivot.data_fields[0].function = "average"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[8][3] == 125.0  # North total average
+
+
+def test_renaming_a_range_source_sheet_updates_the_cache(tmp_path):
+    path = _range_source_book(tmp_path / "book.xlsx")
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].title = "Current"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with zipfile.ZipFile(path) as archive:
+        cache = archive.read("xl/pivotCache/pivotCacheDefinition1.xml")
+    assert b'sheet="Current"' in cache
+
+
+def test_unsupported_pivot_is_preserved_and_edit_refused(tmp_path):
+    # A pivot whose cache field carries a formula (calculated field) loads
+    # read-only: an edit attempt is refused, a plain save keeps every part.
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    buffer = io.BytesIO(path.read_bytes())
+    # Rebuild the zip with a formula attribute injected into a cache field.
+    import zipfile as _zip
+
+    out = io.BytesIO()
+    with _zip.ZipFile(buffer) as source, _zip.ZipFile(out, "w", _zip.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == "xl/pivotCache/pivotCacheDefinition1.xml":
+                data = data.replace(b"<cacheField ", b'<cacheField formula="1" ', 1)
+            target.writestr(item, data)
+    path.write_bytes(out.getvalue())
+
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.supports_edit is False
+        assert "calculated" in pivot.unsupported_reason
+        pivot.data_fields[0].function = "average"
+        with pytest.raises(UnsupportedFeatureError, match="cannot be edited"):
+            workbook.save(path)
+    finally:
+        workbook.close()

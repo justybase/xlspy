@@ -311,15 +311,76 @@ def test_two_saves_are_identical_with_threaded_comments(tmp_path):
     assert first.read_bytes() == second.read_bytes()
 
 
-def test_xlsb_updater_reads_but_refuses_to_edit(tmp_path):
-    path = tmp_path / "plain.xlsb"
+def write_xlsb_book(path, **options):
     with XlsbWriter(path) as writer:
         writer.add_sheet("Data")
-        writer.write_sheet([["Header"], [10]])
+        writer.write_sheet([["Header"], [10]], **options)
+
+
+def test_xlsb_updater_adds_edits_and_removes_conversations(tmp_path):
+    path = tmp_path / "edit.xlsb"
+    write_xlsb_book(path, comments={"B1": Comment("classic", "Ann")})
     with XlsbUpdater(path) as updater:
         assert updater.get_threaded_comments("Data") == {}
-        with pytest.raises(UnsupportedFeatureError, match="XLSB"):
+        updater.set_threaded_comments("Data", {"A2": conversation(), "A1": ThreadedComment("New", "Piotr")})
+        assert updater.get_threaded_comments("Data")["A2"].text == "Root"
+        assert updater.get_comments("Data") == {"B1": Comment("classic", "Ann")}
+        updater.save()
+
+    archive = parts(path)
+    assert "xl/threadedComments/threadedComment1.xml" in archive
+    assert "xl/persons/person.xml" in archive
+    assert b"threadedcomments+xml" in archive["[Content_Types].xml"]
+    assert b"relationships/person" in archive["xl/_rels/workbook.bin.rels"]
+
+    workbook = load_workbook(path)
+    sheet = workbook["Data"]
+    assert sheet["A2"].threaded_comment.text == "Root"
+    assert sheet["A2"].threaded_comment.replies[0].text == "A reply"
+    assert sheet["A2"].comment is None
+    assert sheet["B1"].comment.text == "classic"
+    workbook.close()
+
+    with XlsbUpdater(path) as updater:
+        updater.set_threaded_comments("Data", {"A1": None, "A2": None})
+        updater.save()
+    archive = parts(path)
+    assert not [name for name in archive if "threadedComments" in name or "persons/" in name]
+    workbook = load_workbook(path)
+    assert workbook["Data"]["A2"].threaded_comment is None
+    assert workbook["Data"]["B1"].comment.text == "classic"
+    workbook.close()
+
+
+def test_xlsb_threaded_comment_cannot_replace_classic_note(tmp_path):
+    path = tmp_path / "classic.xlsb"
+    write_xlsb_book(path, comments={"A1": Comment("classic", "Ann")})
+    with XlsbUpdater(path) as updater:
+        with pytest.raises(ValueError, match="classic note"):
             updater.set_threaded_comments("Data", {"A1": conversation()})
+
+
+def test_xlsb_loaded_workbook_saves_threaded_edits(tmp_path):
+    path = tmp_path / "loaded.xlsb"
+    write_xlsb_book(path, comments={"B1": Comment("classic", "Ann")})
+    workbook = load_workbook(path)
+    sheet = workbook["Data"]
+    sheet["A2"].threaded_comment = conversation("From model", "Ewa")
+    workbook.save(path)
+    workbook.close()
+
+    workbook = load_workbook(path)
+    sheet = workbook["Data"]
+    assert sheet["A2"].threaded_comment.text == "From model"
+    assert sheet["A2"].threaded_comment.replies[0].text == "A reply"
+    assert sheet["B1"].comment.text == "classic"
+    workbook.close()
+
+
+def test_xlsb_writer_still_refuses_threaded_comments(tmp_path):
+    path = tmp_path / "plain.xlsb"
+    with pytest.raises(UnsupportedFeatureError, match="threaded"):
+        write_xlsb_book(path, threaded_comments={"A1": conversation()})
 
     buffer = io.BytesIO()
     with XlsxWriter(buffer) as writer:

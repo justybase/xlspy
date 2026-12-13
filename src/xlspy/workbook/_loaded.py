@@ -43,6 +43,8 @@ from ..formula.sheets import rename_sheet_references
 from ..formulas import ArrayFormula, DataTableFormula, Formula
 from ..ignored_errors import ignored_errors_xml, snapshot as ignored_errors_snapshot
 from ._drawings import check_removals, remove_drawing_objects, save_chart_edits
+from ..pivot_reader import pivots_in_package, table_names_in_package
+from ._pivot_edit import check_pivot_edits, drop_pivot_parts, renamed_pivot_parts, save_pivot_edits
 from ._objects import (
     add_objects,
     check_object_rewrites,
@@ -1034,10 +1036,28 @@ def remove_sheet(updater: Any, workbook: Workbook, name: str) -> None:
     # leave the cache pointing at a table that no longer exists, which Excel repairs away.
     if sheet_has_slicers(package, path):
         raise UnsupportedFeatureError(f"sheet {name!r} holds table slicers; removing it is not supported yet")
-    # A pivot table, its cache and the workbook's pivotCaches entry would be left
-    # dangling too, so removing a pivot-bearing sheet is not supported yet.
-    if sheet_has_pivots(package, path):
-        raise UnsupportedFeatureError(f"sheet {name!r} holds pivot tables; removing it is not supported yet")
+    # Pivots on the sheet go with it (their caches too, unless another pivot
+    # shares one); a pivot elsewhere that reads from this sheet blocks removal.
+    # The second case must be checked even when this sheet holds no pivot.
+    if any(part.startswith("xl/pivotTables/") and part.endswith(".xml") for part in package.names()):
+        removed_tables = table_names_in_package(package, path)
+        remaining_cache_ids: set[int] = set()
+        for other_path in handle.sheets.values():
+            if other_path == path:
+                continue
+            for other_pivot in pivots_in_package(package, other_path):
+                by_sheet = other_pivot.source_sheet and other_pivot.source_sheet.casefold() == name.casefold()
+                by_table = other_pivot.source_name and other_pivot.source_name.casefold() in removed_tables
+                if by_sheet or by_table:
+                    raise UnsupportedFeatureError(
+                        f"sheet {name!r} is the source of pivot {other_pivot.name!r}; removing it is not supported yet"
+                    )
+                remaining_cache_ids.add(other_pivot.cache_id)
+        if sheet_has_pivots(package, path):
+            pivots_on_sheet = pivots_in_package(package, path)
+            if not pivots_on_sheet:
+                raise UnsupportedFeatureError(f"sheet {name!r} holds pivot tables; removing it is not supported yet")
+            drop_pivot_parts(updater, pivots_on_sheet, remaining_cache_ids)
     workbook_path = "xl/workbook.xml"
     workbook_xml = package.get(workbook_path).decode("utf-8")
     workbook_xml, rid = _remove_sheet_node(workbook_xml, name)
@@ -1091,6 +1111,8 @@ def rename_sheet(updater: Any, old: str, new: str) -> None:
     workbook_xml = element_pattern("definedName").sub(rename_references, workbook_xml)
     package.set(workbook_path, workbook_xml.encode("utf-8"))
     for part, data in {**renamed_chart_parts(package, old, new), **renamed_sparkline_parts(package, old, new)}.items():
+        package.set(part, data)
+    for part, data in renamed_pivot_parts(package, old, new).items():
         package.set(part, data)
     path = handle.sheets.pop(old, None)
     if path is not None:
@@ -1357,6 +1379,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
     for sheet in workbook._sheets:
         check_removals(sheet)
         check_object_rewrites(sheet)
+    check_pivot_edits(workbook)
     handle = PackageHandle(updater)
     _flush_styles(workbook, handle)
     if getattr(workbook, "_loaded_workbook_meta", None) != _workbook_meta_signature(workbook):
@@ -1373,6 +1396,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
     removed_any = _remove_loaded_sheets(workbook, updater, handle, keep)
     added = _add_loaded_sheets(workbook, updater, handle)
     _save_loaded_sheets(workbook, updater, handle, added)
+    save_pivot_edits(workbook, updater)
 
     desired_order = [sheet._original_title for sheet in workbook._sheets]
     state_changed = any(

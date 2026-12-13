@@ -10,7 +10,6 @@ import datetime
 from decimal import Decimal
 import math
 import numbers
-import posixpath
 import re
 from xml.etree import ElementTree as ET
 from . import _accel
@@ -55,24 +54,18 @@ from .comments import (
     rels_path,
 )
 from .threaded_comments import (
-    PERSONS_PART,
-    PERSONS_TYPE,
-    PERSON_REL,
-    THREADED_COMMENTS_TYPE,
-    THREADED_REL,
     Person,
     ThreadedComment,
-    add_relationship,
-    classic_companion,
-    collect_people,
     find_person_part,
     find_threaded_part,
     is_threaded_companion,
     normalize_threaded_comments,
-    persons_xml,
     read_persons,
     read_threaded_comments,
     threaded_comments_xml,
+    threaded_companion_changes,
+    write_people_part,
+    write_threaded_part,
 )
 from .data_validation import DataValidation, data_validation_xml, normalize_validations
 from .excel_dates import datetime_to_serial
@@ -334,15 +327,7 @@ class XlsxEditMixin(SheetEditMixin):
         existing_comments: Mapping[str, Comment],
     ) -> dict[str, Comment | None]:
         """The classic notes that link the changed conversations to their cells."""
-        companion_changes: dict[str, Comment | None] = {}
-        for ref, thread in changes.items():
-            current = existing_comments.get(ref)
-            if thread is None:
-                if current is not None and is_threaded_companion(current):
-                    companion_changes[ref] = None
-            else:
-                companion_changes[ref] = classic_companion(thread)
-        return companion_changes
+        return threaded_companion_changes(changes, existing_comments)
 
     def _write_threaded_companions(
         self,
@@ -420,38 +405,17 @@ class XlsxEditMixin(SheetEditMixin):
         removed: list[str],
     ) -> None:
         """Write, create or drop the sheet's threaded-comment part."""
-        if updated_threads:
-            if threaded is not None:
-                tp = threaded[0]
-            else:
-                index = 1
-                while f"xl/threadedComments/threadedComment{index}.xml" in names:
-                    index += 1
-                tp = f"xl/threadedComments/threadedComment{index}.xml"
-                add_relationship(
-                    relationships,
-                    rel_type=THREADED_REL,
-                    target=posixpath.relpath(tp, posixpath.dirname(path)),
-                    used_ids={rid for relationship in relationships if (rid := relationship.get("Id")) is not None},
-                )
-            updates[tp] = updated_data
-            if not any(node.get("PartName") == "/" + tp for node in types):
-                ET.SubElement(
-                    types,
-                    f"{{{CT}}}Override",
-                    {"PartName": "/" + tp, "ContentType": THREADED_COMMENTS_TYPE},
-                )
-            return
-        if threaded is None:
-            return
-        tp, rid = threaded
-        for relationship in list(relationships):
-            if relationship.get("Id") == rid:
-                relationships.remove(relationship)
-        removed.append(tp)
-        for node in list(types):
-            if node.get("PartName") == "/" + tp:
-                types.remove(node)
+        write_threaded_part(
+            sheet_path=path,
+            names=names,
+            relationships=relationships,
+            threaded=threaded,
+            updated_threads=updated_threads,
+            updated_data=updated_data,
+            types=types,
+            updates=updates,
+            removed=removed,
+        )
 
     def _write_people_part(
         self,
@@ -465,56 +429,19 @@ class XlsxEditMixin(SheetEditMixin):
         removed: list[str],
     ) -> None:
         """Write the workbook people used by every sheet, or drop the part."""
-        all_threads = list(updated_threads.values())
-        for other_path in self._sheets.values():
-            if other_path == path:
-                continue
-            other_threaded = find_threaded_part(self._package.get, names, other_path)
-            if other_threaded is not None:
-                all_threads.extend(read_threaded_comments(self._package.get(other_threaded[0]), people).values())
-        required_people = collect_people(all_threads)
-        workbook_rels = "xl/_rels/workbook.xml.rels"
-        if required_people:
-            if people_part is None:
-                person_path = PERSONS_PART
-                workbook_root = (
-                    safe_fromstring(self._package.get(workbook_rels))
-                    if workbook_rels in names
-                    else ET.Element(f"{{{PKG_REL}}}Relationships")
-                )
-                add_relationship(
-                    workbook_root,
-                    rel_type=PERSON_REL,
-                    target="persons/person.xml",
-                    used_ids={rid for relationship in workbook_root if (rid := relationship.get("Id")) is not None},
-                )
-                updates[workbook_rels] = element_bytes(workbook_root)
-            else:
-                person_path = people_part[0]
-            updates[person_path] = persons_xml(required_people)
-            if not any(node.get("PartName") == "/" + person_path for node in types):
-                ET.SubElement(
-                    types,
-                    f"{{{CT}}}Override",
-                    {"PartName": "/" + person_path, "ContentType": PERSONS_TYPE},
-                )
-            return
-        if people_part is None:
-            return
-        person_path, person_rid = people_part
-        if workbook_rels in names:
-            workbook_root = safe_fromstring(self._package.get(workbook_rels))
-            for relationship in list(workbook_root):
-                if relationship.get("Id") == person_rid:
-                    workbook_root.remove(relationship)
-            if len(workbook_root):
-                updates[workbook_rels] = element_bytes(workbook_root)
-            else:
-                removed.append(workbook_rels)
-        removed.append(person_path)
-        for node in list(types):
-            if node.get("PartName") == "/" + person_path:
-                types.remove(node)
+        write_people_part(
+            get=self._package.get,
+            sheet_paths=self._sheets.values(),
+            sheet_path=path,
+            names=names,
+            people=people,
+            people_part=people_part,
+            updated_threads=updated_threads,
+            types=types,
+            updates=updates,
+            removed=removed,
+            workbook_rels_path="xl/_rels/workbook.xml.rels",
+        )
 
     def set_hyperlinks(self, sheet_name: str, links: Mapping[str, Hyperlink | None]) -> None:
         """Set selected cells' hyperlinks; None removes one, other links are kept.
