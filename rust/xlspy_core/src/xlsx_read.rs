@@ -375,7 +375,9 @@ fn row_number_attribute(attrs: &[u8]) -> Option<Option<i64>> {
             if value.is_empty() || value.len() > 18 || !value.iter().all(|b| b.is_ascii_digit()) {
                 return Some(None);
             }
-            let number = value.iter().fold(0i64, |v, &d| v * 10 + i64::from(d - b'0'));
+            let number = value
+                .iter()
+                .fold(0i64, |v, &d| v * 10 + i64::from(d - b'0'));
             if number > i64::MAX - 1 {
                 return Some(None);
             }
@@ -1471,7 +1473,10 @@ mod tests {
         ] {
             assert_eq!(row_number_attribute(attrs), Some(None), "{attrs:?}");
         }
-        assert_eq!(row_number_attribute(br#" r="123456789012345678""#), Some(Some(123456789012345678)));
+        assert_eq!(
+            row_number_attribute(br#" r="123456789012345678""#),
+            Some(Some(123456789012345678))
+        );
         assert_eq!(row_number_attribute(br#" r="0""#), Some(Some(0)));
     }
 }
