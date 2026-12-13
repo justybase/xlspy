@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.17.0] - 2026-12-13
+
+### Added
+
+- Loaded XLSX pivot tables are editable through the workbook model:
+  `ws.pivots` holds `LoadedPivotTable` objects (also exported as
+  `xlspy.LoadedPivotTable`, with `LoadedPivotField` value fields). Changing a
+  value field's aggregation, caption or number format — or replacing it with a
+  `PivotValue` — plus the pivot's name, style and autofit setting rewrites the
+  pivot definition at save, marks it to refresh on load and, for the compact
+  layouts the writers render, recomputes the report's value cells from the
+  source table so no reader shows stale totals. Removing a pivot from
+  `ws.pivots` deletes its part, its cache (unless another pivot shares it) and
+  its report cells; removing the sheet that holds a pivot takes the pivot with
+  it, while removing the sheet a pivot elsewhere reads from is refused. Adding
+  or removing value fields, calculated or grouped fields and unsupported
+  aggregations raise `UnsupportedFeatureError` before anything is written.
+  Renaming a pivot's source sheet updates the cache source too.
+- `XlsbUpdater.set_threaded_comments()`: Excel 365 conversations can be added,
+  edited and removed in XLSB workbooks, companion notes included — the
+  conversation and people parts are the same XML parts as in XLSX. A loaded
+  XLSB workbook saves `Cell.threaded_comment` edits the same way.
+  `XlsbWriter` still refuses new conversations. Verified against Excel 365
+  through COM (Excel reads the edited conversations; no repair).
+- The `xlspy` command line gains `extract` and `diff`. `extract` streams one
+  worksheet (`--sheet`/`--sheet-index`, `--formulas`, `--header/--no-header`,
+  `--limit`) to CSV, JSON lines or a JSON array, to stdout or atomically to a
+  file, without loading the workbook model. `diff` compares two workbooks cell
+  by cell (`--sheet`, `--json`, `--max-diffs`), exiting 0 when they match and
+  1 when they differ.
+
+### Changed
+
+- The threaded-comment part and people-part writing shared by the XLSX and
+  XLSB updaters now lives in `threaded_comments` (`write_threaded_part`,
+  `write_people_part`, `threaded_companion_changes`) instead of two copies.
+
 ## [0.16.1] - 2026-11-29
 
 ### Changed

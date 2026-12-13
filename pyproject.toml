@@ -14,7 +14,7 @@ profile = "release"
 
 [project]
 name = "xlspy"
-version = "0.16.1"
+version = "0.17.0"
 authors = [
   { name="Krzysztof Duśko"},
 ]
