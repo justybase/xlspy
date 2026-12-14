@@ -1012,29 +1012,36 @@ class _Stats:
         "dates",
         "low_date",
         "high_date",
+        "booleans",
+        "nonfinite",
     )
 
     def __init__(self) -> None:
         self.blank = False  # some cells are empty
         self.other = False  # some cells are text, bool, date or NaN/inf
         self.text = False  # some cells are text
-        self.unsupported = False  # some cells are bool, date or NaN/inf
+        self.unsupported = False  # some cells hold a type no cache can store
         self.count = 0  # numeric cells
         self.integer = True  # every numeric cell is a whole number
         self.low: float | None = None
         self.high: float | None = None
-        self.dates = 0  # date/datetime cells (unsupported in XLSB, typed in XLSX)
+        self.dates = 0  # date/datetime cells
         self.low_date: datetime | None = None
         self.high_date: datetime | None = None
+        self.booleans = 0  # bool cells (Excel types them with the strings in XLSB)
+        self.nonfinite = 0  # NaN/inf cells (Excel stores them as #NUM! error items)
 
     def add(self, value: Any) -> None:
         if value is _BLANK or value is None or value == "":
             self.blank = True
             return
-        if isinstance(value, (datetime, date)) and not isinstance(value, bool):
+        if isinstance(value, bool):
+            self.other = True
+            self.booleans += 1
+            return
+        if isinstance(value, (datetime, date)):
             stamp = value if isinstance(value, datetime) else datetime.combine(value, datetime.min.time())
             self.dates += 1
-            self.unsupported = True
             if self.low_date is None or stamp < self.low_date:
                 self.low_date = stamp
             if self.high_date is None or stamp > self.high_date:
@@ -1050,7 +1057,7 @@ class _Stats:
         number = float(value)
         if not math.isfinite(number):
             self.other = True
-            self.unsupported = True
+            self.nonfinite += 1
             return
         self.count += 1
         if not number.is_integer():

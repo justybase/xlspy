@@ -304,15 +304,240 @@ def test_dates_in_a_pivot_field_are_supported(tmp_path):
         book.close()
 
 
-def test_booleans_in_a_value_field_are_refused():
+def _field_flags(data, field_index):
+    """The BrtBeginPCDFAtbl flags of one cache field, by record order."""
+    records = part_records(data, CACHE)
+    fields = -1
+    for record_id, payload in records:
+        if record_id == 0xB7:
+            fields += 1
+        elif record_id == 0xBD and fields == field_index:
+            return struct.unpack_from("<H", payload, 0)[0], payload
+    raise AssertionError(f"no field {field_index}")
+
+
+def _shared(data, field_index):
+    from xlspy._xlsb_pivots import decode_pivot_cache
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        _names, _s, _ss, _sr, shared = decode_pivot_cache(zf.read(CACHE))
+    return shared[field_index]
+
+
+def test_booleans_in_a_pivot_field_are_supported(tmp_path):
+    rows = [
+        ["Region", "Flag", "Sales"],
+        ["North", True, 10],
+        ["North", False, 20],
+        ["South", True, 30],
+    ]
+    data = make(
+        XlsbWriter,
+        [PivotTable(source="SalesTable", rows="Flag", values="Sales", location="A6")],
+        rows=rows,
+        ref="A1:C4",
+    )
+    assert _shared(data, 1) == (True, False)
+    assert records_of(data, CACHE, 0x16) == [b"\x01", b"\x00"]
+    assert _field_flags(data, 1)[0] == 0x040B  # Excel types a bool field with the strings
+    # False sorts before True in the rendered report.
+    assert xlsb_cells(data, tmp_path, "Data", "A6:B9") == [
+        ["Row Labels", "Sum of Sales"],
+        [False, 20],
+        [True, 40],
+        ["Grand Total", 60],
+    ]
+
+
+def test_booleans_in_a_value_field_are_supported():
     rows = [["Region", "Flag"], ["North", True], ["South", False]]
-    with pytest.raises(ValueError, match="booleans, NaN or mixed types"):
-        make(
-            XlsbWriter,
-            [PivotTable(source="SalesTable", rows="Region", values="Flag", location="A5")],
-            rows=rows,
-            ref="A1:B3",
-        )
+    data = make(
+        XlsbWriter,
+        [PivotTable(source="SalesTable", rows="Region", values=[PivotValue("Flag", "count")], location="A5")],
+        rows=rows,
+        ref="A1:B3",
+    )
+    assert _field_flags(data, 1)[0] == 0x040B
+
+
+def test_datetimes_with_a_time_of_day_are_supported():
+    import datetime
+
+    rows = [
+        ["When", "Sales"],
+        [datetime.datetime(2024, 1, 1, 13, 30, 15), 1],
+        [datetime.datetime(2024, 1, 2, 8, 0, 0), 2],
+    ]
+    data = make(
+        XlsbWriter,
+        [PivotTable(source="SalesTable", rows="When", values="Sales", location="A5")],
+        rows=rows,
+        ref="A1:B3",
+    )
+    assert _shared(data, 0) == (
+        datetime.datetime(2024, 1, 1, 13, 30, 15),
+        datetime.datetime(2024, 1, 2, 8, 0, 0),
+    )
+    assert records_of(data, CACHE, 0x19) == [
+        struct.pack("<HHBBBB", 2024, 1, 1, 13, 30, 15),
+        struct.pack("<HHBBBB", 2024, 1, 2, 8, 0, 0),
+    ]
+    flags, payload = _field_flags(data, 0)
+    assert flags == 0x0504
+    low, high = struct.unpack_from("<dd", payload, 6)
+    assert abs(low - 45292.562673611111) < 1e-9  # 2024-01-01 13:30:15 as a serial
+    assert abs(high - 45293.333333333336) < 1e-9
+
+
+def test_mixed_number_text_and_blank_field_is_supported():
+    rows = [
+        ["Mix", "Sales"],
+        [1, 10],
+        ["two", 20],
+        [3, 30],
+        [None, 40],
+    ]
+    data = make(
+        XlsbWriter,
+        [PivotTable(source="SalesTable", rows="Mix", values="Sales", location="A7")],
+        rows=rows,
+        ref="A1:B5",
+    )
+    assert _shared(data, 0) == (1.0, "two", 3.0, None)
+    assert _field_flags(data, 0)[0] == 0x05FB
+
+
+def test_date_and_text_field_is_supported():
+    import datetime
+
+    rows = [
+        ["When", "Sales"],
+        [datetime.date(2024, 1, 1), 10],
+        ["later", 20],
+    ]
+    data = make(
+        XlsbWriter,
+        [PivotTable(source="SalesTable", rows="When", values="Sales", location="A5")],
+        rows=rows,
+        ref="A1:B3",
+    )
+    assert _shared(data, 0) == (datetime.date(2024, 1, 1), "later")
+    flags, payload = _field_flags(data, 0)
+    assert flags == 0x052F
+    assert len(payload) == 22  # the date range follows the flags
+
+
+def test_date_and_number_field_is_supported():
+    import datetime
+
+    rows = [
+        ["Mix", "Sales"],
+        [datetime.date(2024, 1, 1), 10],
+        [5, 20],
+    ]
+    data = make(
+        XlsbWriter,
+        [PivotTable(source="SalesTable", rows="Mix", values="Sales", location="A5")],
+        rows=rows,
+        ref="A1:B3",
+    )
+    assert _shared(data, 0) == (datetime.date(2024, 1, 1), 5.0)
+    # Excel keeps only the date range (and no number bits) on a date+number field.
+    assert _field_flags(data, 0)[0] == 0x0526
+
+
+def test_nan_in_a_value_field_is_supported_as_an_error_item():
+    rows = [
+        ["Region", "Score"],
+        ["North", 1.5],
+        ["North", float("nan")],
+        ["South", 2.5],
+    ]
+    data = make(
+        lambda out: XlsbWriter(out, nan_inf_to_errors=True),
+        [PivotTable(source="SalesTable", rows="Region", values=[PivotValue("Score", "count")], location="A6")],
+        rows=rows,
+        ref="A1:B4",
+    )
+    # A non-axis field has no shared items; its stats carry the finite range only.
+    flags, payload = _field_flags(data, 1)
+    assert flags == 0x056B
+    assert struct.unpack_from("<dd", payload, 6) == (1.5, 2.5)
+
+
+def test_nan_on_an_axis_is_supported():
+    rows = [
+        ["Score", "Sales"],
+        [1.5, 10],
+        [float("nan"), 20],
+        [2.5, 30],
+    ]
+    data = make(
+        lambda out: XlsbWriter(out, nan_inf_to_errors=True),
+        [PivotTable(source="SalesTable", rows="Score", values="Sales", location="A5")],
+        rows=rows,
+        ref="A1:B4",
+    )
+    # With nan_inf_to_errors the feeder sees the #NUM! error token, as Excel stores it.
+    assert _shared(data, 0) == (1.5, "error:#NUM!", 2.5)
+    assert _field_flags(data, 0)[0] == 0x056B
+
+
+def test_excel_captured_caches_decode():
+    """The cache definitions Excel 365 wrote (tools/capture_xlsb.py --pivots)."""
+    import datetime
+    import json
+    import math
+    from pathlib import Path
+
+    from xlspy._xlsb_pivots import decode_pivot_cache
+
+    folder = Path(__file__).parent / "data" / "xlsb_pivot_captures"
+    summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
+
+    def shared(name, field):
+        _names, _s, _ss, _sr, items = decode_pivot_cache((folder / f"{name}_cache.bin").read_bytes())
+        return items[field]
+
+    assert shared("pivot_bool_row", 1) == (True, False)
+    assert shared("pivot_bool_blank", 1) == (True, None, False)
+    assert shared("pivot_bool_number", 1) == (True, 5.0, False, 7.0)
+    assert shared("pivot_mixed_bool_text", 1) == (True, "yes", False)
+    assert shared("pivot_mixed_row", 1) == (1.0, "two", 3.0, "four", None)
+    # COM handed Excel the datetimes in UTC, so the stored wall times sit an
+    # hour behind the values the capture script passed (Europe/Warsaw).
+    assert shared("pivot_datetime_time", 1) == (
+        datetime.datetime(2024, 1, 1, 12, 30, 15),
+        datetime.datetime(2024, 1, 1, 23, 0),
+        datetime.datetime(2024, 1, 2, 23, 0),
+    )
+    assert shared("pivot_date_text", 1) == (
+        datetime.datetime(2023, 12, 31, 23, 0),
+        "later",
+        datetime.datetime(2024, 1, 2, 23, 0),
+    )
+    assert shared("pivot_date_number", 1) == (
+        datetime.datetime(2023, 12, 31, 23, 0),
+        5.0,
+        datetime.datetime(2024, 1, 2, 23, 0),
+    )
+    nan_items = shared("pivot_nan_row", 1)
+    assert nan_items[0] == 1.5 and math.isnan(nan_items[1]) and nan_items[2] == 2.5
+    # The flags Excel wrote for the axis field of each variant.
+    expected_flags = {
+        "pivot_bool_row": "0x040b",
+        "pivot_bool_blank": "0x041b",
+        "pivot_bool_number": "0x05eb",
+        "pivot_nan_row": "0x056b",
+        "pivot_mixed_row": "0x05fb",
+        "pivot_datetime_time": "0x0504",
+        "pivot_date_text": "0x052f",
+        "pivot_date_number": "0x0526",
+        "pivot_number_blank": "0x0553",
+    }
+    for name, flags in expected_flags.items():
+        (axis_field,) = [f for f in summary[name] if f["items"]]
+        assert axis_field["flags"] == flags, name
 
 
 def test_pivot_target_sheet_must_be_written():

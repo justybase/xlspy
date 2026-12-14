@@ -6,8 +6,9 @@ fixed bytes below are Excel's own. Two parts per pivot:
 
 * ``xl/pivotCache/pivotCacheDefinitionN.bin``: the source (a table), then one
   BrtBeginPCDField per source column. A field's BrtBeginPCDFAtbl holds its
-  type flags and, for a numeric field, the range; an axis field lists its
-  shared items after it (BrtPCDIString 0x18, BrtPCDINumber 0x15 and
+  type flags and, for a numeric or date field, the range; an axis field lists
+  its shared items after it (BrtPCDIString 0x18, BrtPCDINumber 0x15,
+  BrtPCDIBoolean 0x16, BrtPCDIError 0x17 for NaN/inf, BrtPCDIDatetime 0x19 and
   BrtPCDIMissing 0x14).
 * ``xl/pivotTables/pivotTableN.bin``: BrtBeginSXView, the location, one
   BrtBeginSXVD per source column (its axis, and the items of an axis field),
@@ -44,7 +45,8 @@ _FIELD, _END_FIELD = 0xB7, 0xB8
 _SOURCE, _END_SOURCE = 0xB9, 0xBA
 _SOURCE_RANGE, _END_SOURCE_RANGE = 0xBB, 0xBC
 _FIELD_ITEMS, _END_FIELD_ITEMS = 0xBD, 0xBE
-_ITEM_MISSING, _ITEM_NUMBER, _ITEM_STRING = 0x14, 0x15, 0x18
+_ITEM_MISSING, _ITEM_NUMBER, _ITEM_BOOLEAN, _ITEM_ERROR, _ITEM_STRING = 0x14, 0x15, 0x16, 0x17, 0x18
+_ERR_NUM = 0x24  # the BIFF error code Excel maps a non-finite number to (#NUM!)
 
 # Pivot table records.
 _VIEW, _END_VIEW = 0x118, 0x13B
@@ -128,9 +130,15 @@ _AXIS_ROW, _AXIS_COL, _AXIS_PAGE, _AXIS_DATA = 0x01, 0x02, 0x04, 0x08
 _XLSB_SUBTOTAL_CODES = {"sum": 0, "count": 1, "average": 2, "max": 3, "min": 4}
 _DISPLAY_GRAND = 0x0D  # BrtBeginSXLI item type of a grand total
 
-# BrtBeginPCDFAtbl type flags (read off Excel's files).
+# BrtBeginPCDFAtbl type flags (read off Excel's files, one type at a time):
+# 0x0001 semi-mixed (stringlike or blank present), 0x0002 non-date, 0x0004 date,
+# 0x0008 string, 0x0010 blank, 0x0020 mixed (more than one value category),
+# 0x0040 number, 0x0080 integer, 0x0100 a min/max range follows, 0x0400 base.
+# Booleans and error items (NaN/inf) count as the string category, and the
+# number bits are only set on a field without dates (its range is the dates').
 _BASE, _NON_DATE, _STRING, _BLANK_FLAG = 0x0400, 0x0002, 0x0008, 0x0010
 _SEMI_MIXED, _MIXED, _NUMBER, _INTEGER = 0x0001, 0x0020, 0x0140, 0x0080
+_DATE_FLAG, _RANGE_FLAG = 0x0004, 0x0100
 _DATE_FLAGS = 0x0504  # a field holding only dates (BrtPCDItemDate items follow)
 _ITEM_DATE = 0x19
 
@@ -145,54 +153,69 @@ def _header(kind: str, number: int, name: str) -> bytes:
 
 
 def _check(stats: _Stats, field: str) -> None:
-    if stats.dates and not stats.count and not stats.text and not stats.other:
-        return  # a pure date field has its own item records
     if stats.unsupported:
-        raise ValueError(
-            f"pivot field {field!r} holds booleans, NaN or mixed types, which a pivot "
-            "table in XLSB cannot read; use XLSX for this pivot"
-        )
+        raise ValueError(f"pivot field {field!r} holds values a pivot table in XLSB cannot store")
 
 
 def _type_flags(stats: _Stats) -> int:
     """The BrtBeginPCDFAtbl flags for what a field holds."""
-    if stats.dates and not stats.count and not stats.text:
-        flags = _DATE_FLAGS
-        if stats.blank:
-            flags |= _BLANK_FLAG | _SEMI_MIXED
-        return flags
-    flags = _BASE | _NON_DATE
-    if stats.count:
-        flags |= _NUMBER | (_INTEGER if stats.integer else 0)
-    if stats.text or not stats.count:
-        flags |= _STRING | _SEMI_MIXED  # a field without numbers is typed as text
-    if stats.text and stats.count:
-        flags |= _MIXED
+    stringlike = bool(stats.text or stats.booleans or stats.nonfinite)
+    has_number = bool(stats.count)
+    has_date = bool(stats.dates)
+    if not (stringlike or has_number or has_date):
+        # A field without any value is typed as text, as before.
+        flags = _BASE | _NON_DATE | _STRING | _SEMI_MIXED
+        return flags | (_BLANK_FLAG if stats.blank else 0)
+    flags = _BASE
+    if has_number or stringlike:
+        flags |= _NON_DATE
+    if has_date:
+        flags |= _DATE_FLAG
+    if stringlike:
+        flags |= _STRING | _SEMI_MIXED
     if stats.blank:
         flags |= _BLANK_FLAG | _SEMI_MIXED
+    if sum((has_number, has_date, stringlike)) > 1:
+        flags |= _MIXED
+    if has_number and not has_date:
+        flags |= _NUMBER | (_INTEGER if stats.integer else 0)
+    if has_number or has_date:
+        flags |= _RANGE_FLAG
     return flags
+
+
+def _date_payload(value: date | datetime) -> bytes:
+    """A BrtPCDIDatetime: year and month as u16, then day, hour, minute, second as u8."""
+    hour = value.hour if isinstance(value, datetime) else 0
+    minute = value.minute if isinstance(value, datetime) else 0
+    second = value.second if isinstance(value, datetime) else 0
+    return struct.pack("<HHBBBB", value.year, value.month, value.day, hour, minute, second)
 
 
 def _field_items(stats: _Stats, values: list | None) -> bytes:
     """BrtBeginPCDFAtbl with the field's shared items, which only an axis field has."""
     count = len(values) if values is not None else 0
     payload = struct.pack("<HI", _type_flags(stats), count)
-    if stats.count:
-        payload += struct.pack("<dd", stats.low, stats.high)
-    elif stats.dates and not stats.text:
+    if stats.dates:
         low_date, high_date = stats.low_date, stats.high_date
         assert low_date is not None and high_date is not None
-        payload += struct.pack("<dd", datetime_to_serial(low_date.date()), datetime_to_serial(high_date.date()))
+        payload += struct.pack("<dd", datetime_to_serial(low_date), datetime_to_serial(high_date))
+    elif stats.count:
+        payload += struct.pack("<dd", stats.low, stats.high)
     items = []
     for value in values or ():
         if value is _BLANK:
             items.append(build_record(_ITEM_MISSING))
-        elif isinstance(value, datetime) and value.time() != datetime.min.time():
-            raise ValueError("an XLSB pivot cache cannot store datetimes with a time of day; use XLSX")
+        elif isinstance(value, bool):
+            items.append(build_record(_ITEM_BOOLEAN, b"\x01" if value else b"\x00"))
         elif isinstance(value, (datetime, date)):
-            items.append(build_record(_ITEM_DATE, struct.pack("<HHI", value.year, value.month, value.day)))
+            items.append(build_record(_ITEM_DATE, _date_payload(value)))
         elif _is_number(value):
-            items.append(build_record(_ITEM_NUMBER, struct.pack("<d", float(value))))
+            number = float(value)
+            if number != number or number in (float("inf"), float("-inf")):
+                items.append(build_record(_ITEM_ERROR, bytes((_ERR_NUM,))))
+            else:
+                items.append(build_record(_ITEM_NUMBER, struct.pack("<d", number)))
         else:
             items.append(build_record(_ITEM_STRING, wide_string(str(value))))
     return build_record(_FIELD_ITEMS, payload) + b"".join(items) + build_record(_END_FIELD_ITEMS)
@@ -444,18 +467,33 @@ def decode_pivot_cache(
                 shared[current_field] = []
         elif record.record_id == _END_FIELD_ITEMS:
             current_field = None
-        elif current_field is not None and record.record_id in (_ITEM_STRING, _ITEM_NUMBER, _ITEM_MISSING, _ITEM_DATE):
+        elif current_field is not None and record.record_id in (
+            _ITEM_STRING,
+            _ITEM_NUMBER,
+            _ITEM_MISSING,
+            _ITEM_DATE,
+            _ITEM_BOOLEAN,
+            _ITEM_ERROR,
+        ):
             if record.record_id == _ITEM_STRING:
                 value = _wide_at(payload, 0)
                 shared[current_field].append(value[0] if value else "")
             elif record.record_id == _ITEM_NUMBER and len(payload) >= 8:
                 shared[current_field].append(struct.unpack_from("<d", payload, 0)[0])
+            elif record.record_id == _ITEM_BOOLEAN:
+                shared[current_field].append(bool(payload and payload[0]))
+            elif record.record_id == _ITEM_ERROR:
+                shared[current_field].append(float("nan"))
             elif record.record_id == _ITEM_DATE and len(payload) >= 8:
-                year, month, day = struct.unpack_from("<HHI", payload, 0)
+                year, month, day, hour, minute, second = struct.unpack_from("<HHBBBB", payload, 0)
                 try:
-                    shared[current_field].append(date(year, month, day))
+                    stamp = datetime(year, month, day, hour, minute, second)
                 except ValueError:
                     shared[current_field].append(None)
+                else:
+                    shared[current_field].append(
+                        stamp.date() if stamp.time() == datetime.min.time() else stamp
+                    )
             else:
                 shared[current_field].append(None)
     return names, source_name, source_sheet, source_ref, {i: tuple(v) for i, v in shared.items()}

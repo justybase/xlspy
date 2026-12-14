@@ -490,6 +490,58 @@ def test_xlspy_edits_the_pivot_excel_wrote_and_excel_reads_it_back(tmp_path, exc
     assert by_label["South"] == pytest.approx(200.0)
 
 
+def _write_rows_xlsb(path, rows, ref, pivot):
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(rows, tables=[ExcelTable("SalesTable", ref)], pivots=[pivot])
+
+
+@pytest.mark.parametrize(
+    "rows,ref,pivot_kwargs,address,grand",
+    [
+        (
+            [["Region", "Flag", "Sales"], ["North", True, 10], ["North", False, 20], ["South", True, 30]],
+            "A1:C4",
+            {"rows": "Flag", "values": "Sales", "location": "A6"},
+            "A6:B9",
+            60,
+        ),
+        (
+            [
+                ["Mix", "Sales"],
+                [1, 10],
+                ["two", 20],
+                [3, 30],
+                [None, 40],
+            ],
+            "A1:B5",
+            {"rows": "Mix", "values": "Sales", "location": "A7"},
+            "A7:B12",
+            100,
+        ),
+        (
+            [
+                ["When", "Sales"],
+                [datetime.datetime(2024, 1, 1, 13, 30, 15), 1],
+                [datetime.datetime(2024, 1, 2, 8, 0, 0), 2],
+            ],
+            "A1:B3",
+            {"rows": "When", "values": "Sales", "location": "A5"},
+            "A5:B8",
+            3,
+        ),
+    ],
+)
+def test_excel_refreshes_an_xlsb_pivot_over_bool_mixed_and_datetime_fields(
+    tmp_path, excel, rows, ref, pivot_kwargs, address, grand
+):
+    path = tmp_path / "types.xlsb"
+    _write_rows_xlsb(path, rows, ref, PivotTable(source="SalesTable", **pivot_kwargs))
+    actual_address, actual = _excel_range(excel, path, "Data")
+    assert actual_address == address
+    assert actual[-1][-1] == pytest.approx(grand)
+
+
 def test_excel_opens_the_workbook_after_its_pivot_is_removed(tmp_path, excel):
     path = tmp_path / "removed.xlsx"
     _write(path, {"rows": "Region", "values": "Sales"}, XlsxWriter)
