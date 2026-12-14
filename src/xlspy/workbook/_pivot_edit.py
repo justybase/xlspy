@@ -17,12 +17,15 @@ from __future__ import annotations
 
 import datetime
 import re
+import struct
 from decimal import Decimal
 from typing import Any
 from xml.etree import ElementTree as ET
 
 from .._metadata import PKG_REL, element_bytes as _bytes
 from .._package_handle import PackageHandle
+from .._xlsb_metadata import records as _xlsb_records, wide_string as _wide
+from ..biff_utils import build_record as _build
 from ..exceptions import UnsupportedFeatureError
 from ..pivots import (
     _BLANK,
@@ -809,6 +812,113 @@ def save_pivot_edits(workbook: Any, updater: Any) -> None:
         for pivot in sheet._pivots:
             pivot._mark_saved()
         remember_pivots(sheet)
+
+
+def _rewrite_xlsb_pivot_cache_ids(data: bytes, remaining: list[tuple[int, str]]) -> bytes:
+    """Rebuild workbook.bin's pivot cache id list (``BrtBeginPivotCacheIDs``) for the remaining caches."""
+    found = list(_xlsb_records(data))
+    begin = next((i for i, (record, _payload) in enumerate(found) if record.record_id == 0x180), None)
+    if begin is None:
+        return data
+    end = next(i for i in range(begin, len(found)) if found[i][0].record_id == 0x181)
+    start = found[begin][0].header_start
+    stop = found[end][0].data_end
+    if not remaining:
+        return data[:start] + data[stop:]
+    body = b"".join(
+        _build(0x182, struct.pack("<I", cache_id) + _wide(rel_id)) + _build(0x183)
+        for cache_id, rel_id in sorted(remaining)
+    )
+    block = _build(0x180) + body + _build(0x181)
+    return data[:start] + block + data[stop:]
+
+
+def _drop_xlsb_pivot(package: Any, pivot: Any, remaining_caches: dict[int, str]) -> None:
+    """Drop one XLSB pivot's part, sheet relationship and (unshared) cache."""
+    part = pivot._part
+    if part and pivot._sheet_part:
+        rels = package.rels(pivot._sheet_part)
+        changed = False
+        for node in list(rels):
+            target = node.get("Target")
+            if target and _resolve_part_target(pivot._sheet_part, target) == part:
+                rels.remove(node)
+                changed = True
+        if changed:
+            package.set(_rels_path(pivot._sheet_part), _bytes(rels))
+    if part:
+        _drop_part(package, part)
+    cache_part = pivot._cache_part
+    if not cache_part or pivot.cache_id in remaining_caches:
+        return
+    rels = package.rels("xl/workbook.bin")
+    changed = False
+    for node in list(rels):
+        target = node.get("Target")
+        if (
+            target
+            and node.get("TargetMode") != "External"
+            and _resolve_part_target("xl/workbook.bin", target) == cache_part
+        ):
+            rels.remove(node)
+            changed = True
+    if changed:
+        package.set(_rels_path("xl/workbook.bin"), _bytes(rels))
+    if _referenced(package, cache_part, set()):
+        return
+    _drop_part(package, cache_part)
+    records_part = pivot._records_part
+    if records_part and not _referenced(package, records_part, set()):
+        _drop_part(package, records_part)
+
+
+def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str, Any]]:
+    """Delete XLSB pivots removed from the model; returns report clears by sheet title.
+
+    Their tables, caches (unless shared), sheet relationships and workbook
+    cache-id entries go with them. Reports are cleared by the caller after
+    the sheets themselves are saved.
+    """
+    removals: list[tuple[Any, Any]] = []
+    for sheet in workbook._sheets:
+        for pivot in removed_pivots(sheet):
+            attached = any(s.pivot_name.casefold() == pivot.name.casefold() for s in sheet._pivot_slicers) or any(
+                t.pivot_name.casefold() == pivot.name.casefold() for t in sheet._timelines
+            )
+            if attached:
+                raise UnsupportedFeatureError(
+                    f"removing pivot {pivot.name!r} while its slicers or timelines remain is not supported yet"
+                )
+            removals.append((sheet, pivot))
+    if not removals:
+        return {}
+    removed_ids = {id(pivot) for _sheet, pivot in removals}
+    remaining_caches: dict[int, str] = {}
+    for sheet in workbook._sheets:
+        for pivot in sheet._pivots:
+            if id(pivot) not in removed_ids and pivot._cache_part:
+                remaining_caches[pivot.cache_id] = pivot._cache_part
+    package = _Package(updater)
+    ET.register_namespace("", PKG_REL)
+    # Relationship ids of the surviving caches, read before any rel is dropped.
+    rel_by_target: dict[str, str] = {}
+    for node in package.rels("xl/workbook.bin"):
+        target = node.get("Target")
+        if target and node.get("TargetMode") != "External":
+            rel_by_target[_resolve_part_target("xl/workbook.bin", target)] = node.get("Id") or ""
+    for _sheet, pivot in removals:
+        _drop_xlsb_pivot(package, pivot, remaining_caches)
+    remaining_pairs = [
+        (cache_id, rel_by_target[part]) for cache_id, part in remaining_caches.items() if part in rel_by_target
+    ]
+    package.set("xl/workbook.bin", _rewrite_xlsb_pivot_cache_ids(package.require("xl/workbook.bin"), remaining_pairs))
+    package.commit()
+    clears_by_sheet: dict[str, dict[str, Any]] = {}
+    for sheet, pivot in removals:
+        clears_by_sheet.setdefault(sheet.title, {}).update(_report_clears(pivot))
+    for sheet in workbook._sheets:
+        remember_pivots(sheet)
+    return clears_by_sheet
 
 
 def drop_pivot_parts(updater: Any, pivots: list[Any], remaining_cache_ids: set[int]) -> None:

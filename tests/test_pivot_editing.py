@@ -417,13 +417,20 @@ def test_editing_an_xlsb_pivot_is_refused_at_save(tmp_path):
         workbook.close()
 
 
-def test_removing_an_xlsb_pivot_is_refused_at_save(tmp_path):
+def test_removing_an_xlsb_pivot_deletes_its_parts(tmp_path):
     path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
     workbook = load_workbook(path)
     try:
         workbook["Data"].pivots.pop(0)
-        with pytest.raises(UnsupportedFeatureError, match="XLSB"):
-            workbook.save(path)
+        workbook.save(path)
+    finally:
+        workbook.close()
+    assert pivot_parts(path) == []
+    workbook = load_workbook(path)
+    try:
+        assert workbook["Data"].pivots == []
+        assert workbook["Data"]["A1"].value == "Region"
+        assert workbook["Data"]["A8"].value is None  # report cleared, page row included
     finally:
         workbook.close()
 

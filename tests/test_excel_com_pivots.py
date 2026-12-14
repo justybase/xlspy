@@ -233,6 +233,31 @@ def _pivot_grid(excel, path, sheet):
         _retry(lambda: workbook.Close(False))
 
 
+def test_excel_opens_the_xlsb_after_its_pivot_is_removed(tmp_path, excel):
+    path = tmp_path / "removed.xlsb"
+    table = ExcelTable("SalesTable", "A1:B3")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            [["Region", "Sales"], ["North", 100], ["South", 50]],
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A5", name="PivotExcel")],
+        )
+    book = load_workbook(path)
+    try:
+        book["Data"].pivots.pop(0)
+        book.save(path)
+    finally:
+        book.close()
+
+    workbook = _open(excel, path)
+    try:
+        assert workbook.Worksheets("Data").PivotTables().Count == 0
+        assert workbook.Worksheets("Data").Range("A5").Value is None
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
 def test_excel_filters_the_pivot_with_xlspys_slicer(tmp_path, excel):
     path = tmp_path / "slicer.xlsx"
     table = ExcelTable("SalesTable", "A1:B3")
