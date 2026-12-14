@@ -58,6 +58,7 @@ from ._sheet_options import (
 from .shapes import Shape as Shape, normalize_shapes as normalize_shapes
 from .slicers import (
     Slicer as Slicer,
+    Timeline as Timeline,
     normalize_slicers as normalize_slicers,
     slicer_cache_xml as slicer_cache_xml,
     slicer_part_xml as slicer_part_xml,
@@ -288,7 +289,13 @@ class XlsxWriter(
         self._slicer_targets: set[tuple[str, str]] = set()
         # Each slicer owns one slicer part and one cache, both numbered alike.
         self._next_slicer_part = 1
-        self._sheet_slicers: dict[int, list[Slicer]] = {}
+        self._sheet_slicers: dict[int, list[Any]] = {}
+        # Timelines number their parts alike, in their own sequence.
+        self._next_timeline_part = 1
+        self._sheet_timelines: dict[int, list[Timeline]] = {}
+        self._timeline_cache_names: list[str] = []
+        # Pivot cache id -> the pivotCacheId its slicer/timeline caches carry.
+        self._pivot_slicer_cache_ids: dict[int, int] = {}
         self._sheet_shapes: dict[int, list[Shape]] = {}
         # Pivot-table names, rendered pivots and cells waiting for their target sheet.
         self._pivot_names: set[str] = set()

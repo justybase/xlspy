@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _datetime
 import xml.sax.saxutils as saxutils
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -14,8 +15,18 @@ from ._widths import ColumnWidthMeter, file_width
 from ._extlst import (
     CT_SLICER,
     CT_SLICER_CACHE,
+    CT_TIMELINE,
+    CT_TIMELINE_CACHE,
 )
-from .slicers import slicer_cache_xml, slicer_part_xml
+from .slicers import (
+    pivot_cache_uid,
+    pivot_slicer_cache_xml,
+    slicer_cache_xml,
+    slicer_part_xml,
+    timeline_cache_xml,
+    timeline_part_xml,
+)
+from .pivots import _BLANK
 from .printing import (
     _paper_code,
 )
@@ -149,6 +160,95 @@ class _XlsxSheetXmlMixin(_XlsxWriterHost):
             )
             self._slicer_cache_names.append(slicer.cache_name)
             resolved.append((slicer, part_no))
+        return resolved
+
+    def _pivot_render_for(self, pivots: list[Any], name: str) -> Any:
+        for render in pivots:
+            if render.plan.name.casefold() == name.casefold():
+                return render
+        raise ValueError(f"pivot slicer pivot {name!r} is not placed on this sheet")
+
+    def _resolve_pivot_slicers(self, slicer_specs: list[Any], pivots: list[Any]) -> list[tuple[Any, int]]:
+        """Write pivot slicer and cache parts; returns ``[(slicer, part number)]``."""
+        resolved = []
+        for slicer in slicer_specs or []:
+            render = self._pivot_render_for(pivots, slicer.pivot)
+            field_index = next(
+                (i for i, column in enumerate(render.column_names) if column.casefold() == slicer.field.casefold()),
+                None,
+            )
+            if field_index is None:
+                raise ValueError(f"pivot field {slicer.field!r} is not a column of pivot {slicer.pivot!r}")
+            tab_id = (self._sheet_index_by_name(render.plan.target_sheet) or 0) + 1
+            part_no = self._next_slicer_part
+            self._next_slicer_part += 1
+            cache_id = pivot_cache_uid(render.plan.name, slicer.cache_name)
+            self._pivot_slicer_cache_ids[render.cache_id] = cache_id
+            self._slicer_part_files.append((f"xl/slicers/slicer{part_no}.xml", slicer_part_xml(slicer), CT_SLICER))
+            self._slicer_part_files.append(
+                (
+                    f"xl/slicerCaches/slicerCache{part_no}.xml",
+                    pivot_slicer_cache_xml(
+                        slicer,
+                        render.plan.name,
+                        tab_id,
+                        cache_id,
+                        len(render.shared_items.get(field_index, ())),
+                    ),
+                    CT_SLICER_CACHE,
+                )
+            )
+            self._slicer_cache_names.append(slicer.cache_name)
+            resolved.append((slicer, part_no))
+        return resolved
+
+    def _resolve_timelines(self, timeline_specs: list[Any], pivots: list[Any]) -> list[tuple[Any, int]]:
+        """Write timeline and cache parts; returns ``[(timeline, part number)]``."""
+        resolved = []
+        for timeline in timeline_specs or []:
+            render = self._pivot_render_for(pivots, timeline.pivot)
+            field_index = next(
+                (i for i, column in enumerate(render.column_names) if column.casefold() == timeline.field.casefold()),
+                None,
+            )
+            if field_index is None:
+                raise ValueError(f"pivot field {timeline.field!r} is not a column of pivot {timeline.pivot!r}")
+            dates = []
+            for value in render.shared_items.get(field_index, ()):
+                if isinstance(value, _datetime.datetime):
+                    dates.append(value.date())
+                elif isinstance(value, _datetime.date):
+                    dates.append(value)
+                elif value is not None and value is not _BLANK and value != "":
+                    raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} holds non-dates")
+            if not dates:
+                raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} has no dates")
+            start = _datetime.date(min(dates).year, 1, 1)
+            end = _datetime.date(max(dates).year + 1, 1, 1)
+            tab_id = (self._sheet_index_by_name(render.plan.target_sheet) or 0) + 1
+            part_no = self._next_timeline_part
+            self._next_timeline_part += 1
+            cache_id = pivot_cache_uid(render.plan.name, timeline.cache_name)
+            self._pivot_slicer_cache_ids[render.cache_id] = cache_id
+            self._slicer_part_files.append(
+                (f"xl/timelines/timeline{part_no}.xml", timeline_part_xml(timeline, start), CT_TIMELINE)
+            )
+            self._slicer_part_files.append(
+                (
+                    f"xl/timelineCaches/timelineCache{part_no}.xml",
+                    timeline_cache_xml(
+                        timeline,
+                        render.plan.name,
+                        tab_id,
+                        cache_id,
+                        start,
+                        end,
+                    ),
+                    CT_TIMELINE_CACHE,
+                )
+            )
+            self._timeline_cache_names.append(timeline.cache_name)
+            resolved.append((timeline, part_no))
         return resolved
 
     def _workbook_rel_base(self) -> int:

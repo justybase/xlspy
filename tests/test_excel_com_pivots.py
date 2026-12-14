@@ -6,6 +6,7 @@ Labels are not compared: Excel localises them ("Row Labels" becomes
 "Etykiety wierszy" in Polish) when it refreshes the pivot on open.
 """
 
+import datetime
 import io
 import time
 
@@ -16,8 +17,10 @@ pytestmark = pytest.mark.com  # skipped unless XLSPY_RUN_EXCEL_COM=1 (conftest.p
 
 from xlspy import (  # noqa: E402
     ExcelTable,
+    PivotSlicer,
     PivotTable,
     PivotValue,
+    Timeline,
     XlsbWriter,
     XlsxWriter,
     load_workbook,
@@ -226,6 +229,62 @@ def _pivot_grid(excel, path, sheet):
             "function": _retry(lambda: pivot_table.DataFields(1).Function),
             "values": _retry(lambda: pivot_table.TableRange2.Value2),
         }
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
+def test_excel_filters_the_pivot_with_xlspys_slicer(tmp_path, excel):
+    path = tmp_path / "slicer.xlsx"
+    table = ExcelTable("SalesTable", "A1:B3")
+    with XlsxWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            [["Region", "Sales"], ["North", 100], ["South", 50]],
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A5", name="PivotExcel")],
+            pivot_slicers=[PivotSlicer("PivotExcel", "Region", anchor="D2")],
+        )
+
+    workbook = _open(excel, path)
+    try:
+        assert _retry(lambda: workbook.SlicerCaches.Count) == 1
+        cache = _retry(lambda: workbook.SlicerCaches(1))
+        assert cache.Name == "Slicer_Region"
+        pivot_table = _retry(lambda: workbook.Worksheets("Data").PivotTables(1))
+        _retry(lambda: pivot_table.RefreshTable())
+        items = cache.SlicerItems
+        _retry(lambda: setattr(items(1), "Selected", False))  # deselect North
+        grid = _retry(lambda: pivot_table.TableRange2.Value2)
+        flat = [value for row in grid for value in row]
+        assert "South" in flat and "North" not in flat
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
+def test_excel_shows_xlspys_timeline(tmp_path, excel):
+    path = tmp_path / "timeline.xlsx"
+    rows = [
+        ["Region", "OrderDate", "Sales"],
+        ["North", datetime.date(2024, 1, 5), 100],
+        ["South", datetime.date(2024, 2, 10), 50],
+        ["North", datetime.date(2024, 3, 15), 70],
+    ]
+    table = ExcelTable("SalesTable", "A1:C4")
+    with XlsxWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            rows,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="OrderDate", values="Sales", location="A6", name="PivotExcel")],
+            timelines=[Timeline("PivotExcel", "OrderDate", anchor="E2")],
+        )
+
+    workbook = _open(excel, path)
+    try:
+        assert _retry(lambda: workbook.SlicerCaches.Count) == 1
+        cache = _retry(lambda: workbook.SlicerCaches(1))
+        assert cache.Name == "Timeline_OrderDate"
+        assert _retry(lambda: cache.Slicers.Count) == 1
     finally:
         _retry(lambda: workbook.Close(False))
 

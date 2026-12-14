@@ -22,7 +22,9 @@ from .threaded_comments import (
 )
 from ._extlst import (
     EXT_WORKBOOK_SLICER_CACHES,
+    EXT_WORKBOOK_TIMELINE_CACHES,
     REL_SLICER_CACHE,
+    REL_TIMELINE_CACHE,
     X14,
     X15,
     ext,
@@ -75,7 +77,18 @@ class _XlsxPartsMixin(_XlsxWriterHost):
             render.numfmt_ids = [self._number_format_id(spec.number_format) for spec in render.pivot.value_specs]
             cache_path = f"xl/pivotCache/pivotCacheDefinition{render.cache_id}.xml"
             table_path = f"xl/pivotTables/pivotTable{render.pivot_id}.xml"
-            self._zf.writestr(cache_path, pivot_cache_xml(render))
+            cache_xml = pivot_cache_xml(render)
+            slicer_cache_id = self._pivot_slicer_cache_ids.get(render.cache_id)
+            if slicer_cache_id is not None:
+                # Excel binds the pivot's slicer/timeline caches to the cache
+                # definition through this x14 extension id.
+                cache_xml = cache_xml.replace(
+                    "</pivotCacheDefinition>",
+                    f'<extLst><ext uri="{{725AE2AE-9491-48be-B2B4-4EB974FC3084}}" xmlns:x14="{X14}">'
+                    f'<x14:pivotCacheDefinition pivotCacheId="{slicer_cache_id}"/></ext></extLst>'
+                    "</pivotCacheDefinition>",
+                )
+            self._zf.writestr(cache_path, cache_xml)
             self._zf.writestr(table_path, pivot_table_xml(render, render.numfmt_ids))
             self._zf.writestr(
                 f"xl/pivotTables/_rels/pivotTable{render.pivot_id}.xml.rels",
@@ -105,6 +118,7 @@ class _XlsxPartsMixin(_XlsxWriterHost):
                     images=images,
                     shapes=self._sheet_shapes.get(sheet_id, []),
                     slicers=self._sheet_slicers.get(sheet_id, []),
+                    timelines=self._sheet_timelines.get(sheet_id, []),
                 ),
             )
             self._zf.writestr(
@@ -310,6 +324,13 @@ class _XlsxPartsMixin(_XlsxWriterHost):
                 f'Type="{_REL_PIVOT_CACHE}" '
                 f'Target="pivotCache/pivotCacheDefinition{render.cache_id}.xml"/>'
             )
+        timeline_base = pivot_base + len(self._pivot_renders)
+        for index in range(len(self._timeline_cache_names)):
+            relationships.append(
+                f'<Relationship Id="rId{timeline_base + index + 1}" '
+                f'Type="{REL_TIMELINE_CACHE}" '
+                f'Target="timelineCaches/timelineCache{index + 1}.xml"/>'
+            )
         if self._has_dynamic:
             relationships.append(
                 f'<Relationship Id="rId{len(relationships) + 1}" '
@@ -367,6 +388,10 @@ class _XlsxPartsMixin(_XlsxWriterHost):
             f'<definedName name="{saxutils.escape(cache_name, _ATTR_ENTITIES)}">#N/A</definedName>'
             for cache_name in self._slicer_cache_names
         )
+        names.extend(
+            f'<definedName name="{saxutils.escape(cache_name, _ATTR_ENTITIES)}">#N/A</definedName>'
+            for cache_name in self._timeline_cache_names
+        )
         defined_names = f"<definedNames>{''.join(names)}</definedNames>" if names else ""
         protection = self._workbook_protection.to_xml() if self._workbook_protection else ""
         file_version = '<fileVersion appName="xl" lastEdited="4" lowestEdited="4" rupBuild="4505"/>'
@@ -404,23 +429,37 @@ class _XlsxPartsMixin(_XlsxWriterHost):
 </workbook>"""
 
     def _workbook_extensions(self) -> str:
-        """The workbook ``extLst``: the list of slicer caches, one relationship each."""
-        if not self._slicer_cache_names:
+        """The workbook ``extLst``: the lists of slicer and timeline caches, one relationship each."""
+        if not self._slicer_cache_names and not self._timeline_cache_names:
             return ""
         base = self._workbook_rel_base()
-        caches = "".join(
-            f'<x14:slicerCache r:id="rId{base + index + 1}"/>' for index in range(len(self._slicer_cache_names))
-        )
-        return ext_list(
-            [
+        exts = []
+        if self._slicer_cache_names:
+            caches = "".join(
+                f'<x14:slicerCache r:id="rId{base + index + 1}"/>' for index in range(len(self._slicer_cache_names))
+            )
+            exts.append(
                 ext(
                     EXT_WORKBOOK_SLICER_CACHES,
                     f"<x15:slicerCaches>{caches}</x15:slicerCaches>",
                     ("x15", X15),
                     ("x14", X14),
-                ),
-            ]
-        )
+                )
+            )
+        if self._timeline_cache_names:
+            timeline_base = base + len(self._slicer_cache_names) + len(self._pivot_renders)
+            refs = "".join(
+                f'<x15:timelineCacheRef r:id="rId{timeline_base + index + 1}"/>'
+                for index in range(len(self._timeline_cache_names))
+            )
+            exts.append(
+                ext(
+                    EXT_WORKBOOK_TIMELINE_CACHES,
+                    f"<x15:timelineCacheRefs>{refs}</x15:timelineCacheRefs>",
+                    ("x15", X15),
+                )
+            )
+        return ext_list(exts)
 
     def _write_shared_strings_xml(self, sst_file: io.BufferedWriter) -> None:
         # Written in chunks: the table can hold millions of strings, and one

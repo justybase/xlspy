@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, cast
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 import math
 import numbers
@@ -1000,7 +1000,19 @@ class _Stats:
     with a numeric column field or several value fields.
     """
 
-    __slots__ = ("blank", "other", "text", "unsupported", "count", "integer", "low", "high")
+    __slots__ = (
+        "blank",
+        "other",
+        "text",
+        "unsupported",
+        "count",
+        "integer",
+        "low",
+        "high",
+        "dates",
+        "low_date",
+        "high_date",
+    )
 
     def __init__(self) -> None:
         self.blank = False  # some cells are empty
@@ -1011,10 +1023,22 @@ class _Stats:
         self.integer = True  # every numeric cell is a whole number
         self.low: float | None = None
         self.high: float | None = None
+        self.dates = 0  # date/datetime cells (unsupported in XLSB, typed in XLSX)
+        self.low_date: datetime | None = None
+        self.high_date: datetime | None = None
 
     def add(self, value: Any) -> None:
         if value is _BLANK or value is None or value == "":
             self.blank = True
+            return
+        if isinstance(value, (datetime, date)) and not isinstance(value, bool):
+            stamp = value if isinstance(value, datetime) else datetime.combine(value, datetime.min.time())
+            self.dates += 1
+            self.unsupported = True
+            if self.low_date is None or stamp < self.low_date:
+                self.low_date = stamp
+            if self.high_date is None or stamp > self.high_date:
+                self.high_date = stamp
             return
         if not _is_number(value):
             self.other = True
@@ -1037,6 +1061,20 @@ class _Stats:
             self.high = number
 
     def attrs(self) -> str:
+        low_date, high_date = self.low_date, self.high_date
+        if self.dates and not self.count and not self.text and low_date is not None and high_date is not None:
+
+            def stamp_text(stamp: datetime) -> str:
+                return (
+                    stamp.date().isoformat() + "T00:00:00" if stamp.time() == datetime.min.time() else stamp.isoformat()
+                )
+
+            semi = "1" if self.blank else "0"
+            attrs = (
+                f' containsSemiMixedTypes="{semi}" containsNonDate="0" containsDate="1" containsString="0"'
+                f' minDate="{stamp_text(low_date)}" maxDate="{stamp_text(high_date + timedelta(days=1))}"'
+            )
+            return attrs + (' containsBlank="1"' if self.blank else "")
         attrs = ' containsBlank="1"' if self.blank else ""
         if self.count and not self.other:
             attrs = ' containsSemiMixedTypes="0" containsString="0"' + attrs + ' containsNumber="1"'

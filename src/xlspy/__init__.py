@@ -58,7 +58,7 @@ from ._metadata import DefinedName, SheetProtection, WorkbookProtection
 from .hyperlinks import Hyperlink
 from .images import Image
 from .shapes import Shape
-from .slicers import Slicer
+from .slicers import PivotSlicer, Slicer, Timeline
 from .sparklines import SparklineGroup
 from .pivots import LoadedPivotField, LoadedPivotTable, PivotTable, PivotValue
 from .outline import Group
@@ -178,6 +178,8 @@ __all__ = [
     "Image",
     "Shape",
     "Slicer",
+    "PivotSlicer",
+    "Timeline",
     "SparklineGroup",
     "PivotTable",
     "PivotValue",

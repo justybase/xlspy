@@ -52,6 +52,8 @@ class SheetOptions:
     ignored_errors: list | tuple | None = None
     sparklines: list | tuple | None = None
     slicers: list | tuple | None = None
+    pivot_slicers: list | tuple | None = None
+    timelines: list | tuple | None = None
     pivots: list | tuple | None = None
     shapes: list | tuple | None = None
     show_row_col_headers: bool = True

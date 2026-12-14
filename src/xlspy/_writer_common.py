@@ -20,7 +20,7 @@ from .outline import build_outline
 from .printing import PrintSettings, normalize_print_settings
 from ._sort_state import check_sort_state
 from .shapes import normalize_shapes
-from .slicers import normalize_slicers
+from .slicers import normalize_pivot_slicers, normalize_slicers, normalize_timelines
 from .sparklines import normalize_sparklines
 from .refs import check_sheet_name, parse_cell_range
 from .updater_utils import normalize_merges
@@ -125,6 +125,8 @@ class SheetSpec:
     auto_filter_ref: str | None = None
     ignored_errors: Any = None
     pivots: Any = None
+    pivot_slicers: list[Any] = None  # type: ignore[assignment]
+    timelines: list[Any] = None  # type: ignore[assignment]
     sheet_protection: SheetProtection | None = None
 
     @property
@@ -233,6 +235,21 @@ class WriterFrontEnd:
             self._slicer_caches,
             self._slicer_targets,
         )
+        pivot_slicer_specs = normalize_pivot_slicers(
+            options.pivot_slicers,
+            options.pivots,
+            self._slicer_names,
+            self._slicer_caches,
+            self._slicer_targets,
+        )
+        timeline_specs = normalize_timelines(
+            options.timelines,
+            options.pivots,
+            self._slicer_names | {item.display_name.casefold() for item in pivot_slicer_specs},
+            self._slicer_caches | {item.cache_name.casefold() for item in pivot_slicer_specs},
+            self._slicer_targets
+            | {(f"pivot:{item.pivot.casefold()}", item.field.casefold()) for item in pivot_slicer_specs},
+        )
         chart_specs = self._normalize_charts(options.charts)
         validations = normalize_validations(options.data_validations)
         image_specs = normalize_images(options.images)
@@ -275,6 +292,8 @@ class WriterFrontEnd:
             tables=table_specs,
             sparklines=sparkline_groups,
             slicers=slicer_specs,
+            pivot_slicers=pivot_slicer_specs,
+            timelines=timeline_specs,
             charts=chart_specs,
             validations=validations,
             images=image_specs,
@@ -304,6 +323,14 @@ class WriterFrontEnd:
         self._slicer_names.update(slicer.display_name.casefold() for slicer in spec.slicers)
         self._slicer_caches.update(slicer.cache_name.casefold() for slicer in spec.slicers)
         self._slicer_targets.update((slicer.table.casefold(), slicer.column.casefold()) for slicer in spec.slicers)
+        for slicer in spec.pivot_slicers or []:
+            self._slicer_names.add(slicer.display_name.casefold())
+            self._slicer_caches.add(slicer.cache_name.casefold())
+            self._slicer_targets.add((f"pivot:{slicer.pivot.casefold()}", slicer.field.casefold()))
+        for timeline in spec.timelines or []:
+            self._slicer_names.add(timeline.display_name.casefold())
+            self._slicer_caches.add(timeline.cache_name.casefold())
+            self._slicer_targets.add((f"timeline:{timeline.pivot.casefold()}", timeline.field.casefold()))
         for priority in spec.cf_priorities:
             self._reserved_cf_priorities.add(priority)
             self._next_cf_priority = max(self._next_cf_priority, priority + 1)

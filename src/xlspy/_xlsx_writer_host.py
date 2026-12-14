@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from .images import Image, MediaParts
     from .printing import PrintSettings
     from .shapes import Shape
-    from .slicers import Slicer
+    from .slicers import Timeline
     from .styles import Style
 
 
@@ -91,7 +91,11 @@ class _XlsxWriterHost:
         _sheet_images: dict[int, list[Image]]
         _sheet_image_media: dict[int, list[str]]
         _sheet_shapes: dict[int, list[Shape]]
-        _sheet_slicers: dict[int, list[Slicer]]
+        _sheet_slicers: dict[int, list[Any]]
+        _sheet_timelines: dict[int, list[Timeline]]
+        _timeline_cache_names: list[str]
+        _pivot_slicer_cache_ids: dict[int, int]
+        _next_timeline_part: int
         _slicer_cache_names: list[str]
         _slicer_part_files: list[tuple[str, str, str]]
         _next_slicer_part: int
@@ -147,6 +151,8 @@ class _XlsxWriterHost:
         def _link_relationships(self, hyperlinks: Any, rels: Any) -> Any: ...
         def _register_tables(self, table_specs: Any, sheet_id: Any, body: Any, table_totals: Any = None) -> Any: ...
         def _resolve_slicers(self, slicer_specs: Any) -> Any: ...
+        def _resolve_pivot_slicers(self, slicer_specs: Any, pivots: Any) -> Any: ...
+        def _resolve_timelines(self, timeline_specs: Any, pivots: Any) -> Any: ...
         def _sheet_head(
             self,
             body: Any,

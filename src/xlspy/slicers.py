@@ -1,4 +1,4 @@
-"""Table slicers: the filter buttons that drive an Excel table by one column.
+"""Slicers and timelines: the filter buttons that drive a table or a pivot.
 
 This module holds the options and the XLSX form; ``_xlsb_slicers`` writes XLSB.
 A slicer is written as four things, in the layout Excel itself produces:
@@ -10,7 +10,11 @@ A slicer is written as four things, in the layout Excel itself produces:
   Excel versions without slicers,
 * a ``Slicer_<column>`` defined name, which Excel uses to link the cache.
 
-Only table slicers are written; pivot slicers and timelines are not supported.
+A pivot slicer (``PivotSlicer``) drives one field of a pivot table written by
+the same call instead: its cache names the pivot and lists the field's items,
+and the drawing frame is the same. A timeline (``Timeline``) is the date
+twin: a ``timelineCaches`` part with the date bounds, a ``timelines`` part
+and a timeslicer drawing frame.
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ from ._extlst import SLICER_DRAWING, SLICER_DRAWING_CHOICE, EXT_TABLE_SLICER_CAC
 from .refs import parse_cell_range
 from .pivots import _MAIN_NS as _MAIN_NS
 from ._text import _attr as _attr
+import datetime as _datetime
+import uuid as _uuid
 
 _MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 _EMU_PER_PIXEL = 9525
@@ -107,6 +113,310 @@ class Slicer:
     def cache_name(self) -> str:
         """The defined name that links a slicer to its cache, e.g. ``Slicer_Region``."""
         return "Slicer_" + re.sub(r"\W", "_", self.column)
+
+
+def _check_slicer_shape(anchor: Any, width: Any, height: Any, columns: Any) -> None:
+    if not isinstance(anchor, str):
+        raise TypeError("slicer anchor must be an A1 cell such as 'H2'")
+    first_col, first_row, last_col, last_row = parse_cell_range(anchor)
+    if (first_col, first_row) != (last_col, last_row):
+        raise ValueError(f"slicer anchor must be a single cell, got {anchor!r}")
+    for value in (width, height, columns):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError("slicer width, height and columns must be positive integers")
+
+
+@dataclass(frozen=True, slots=True)
+class PivotSlicer:
+    """A slicer filtering one field of the pivot table ``pivot``.
+
+    ``pivot`` names a ``PivotTable`` written by the same call (so the pivot
+    needs an explicit ``name=``), ``field`` is one of its row, column or page
+    fields. The slicer itself is placed on the sheet being written, at
+    ``anchor``, and starts with every item selected.
+
+    Examples:
+        A Region slicer next to a pivot on the same sheet:
+
+        ```python
+        writer.write_sheet(
+            rows,
+            tables=[sales],
+            pivots=[PivotTable(sales, rows="Region", values="Sales", name="ByRegion")],
+            pivot_slicers=[PivotSlicer("ByRegion", "Region", anchor="F2")],
+        )
+        ```
+
+    See Also:
+        `Slicer` for a table column, `Timeline` for a date field, and
+        `PivotTable` for the pivot itself.
+    """
+
+    pivot: str
+    field: str
+    anchor: str = "H2"
+    width: int = 144
+    height: int = 180
+    caption: str | None = None
+    name: str | None = None
+    columns: int = 1
+
+    def __post_init__(self) -> None:
+        for required in (self.pivot, self.field):
+            if not isinstance(required, str) or not required:
+                raise ValueError("pivot slicer pivot and field must be non-empty strings")
+        _check_slicer_shape(self.anchor, self.width, self.height, self.columns)
+        for value in (self.caption, self.name):
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ValueError("pivot slicer caption and name must be non-empty strings or None")
+
+    @property
+    def display_name(self) -> str:
+        """``name``, or the field name when none is set."""
+        return self.name or self.field
+
+    @property
+    def display_caption(self) -> str:
+        """``caption``, or the field name when none is set."""
+        return self.caption or self.field
+
+    @property
+    def cache_name(self) -> str:
+        """The defined name that links the cache, e.g. ``Slicer_Region``."""
+        return "Slicer_" + re.sub(r"\W", "_", self.field)
+
+
+@dataclass(frozen=True, slots=True)
+class Timeline:
+    """A timeline filtering one date field of the pivot table ``pivot``.
+
+    The timeline covers the field's whole date range at the month level and
+    starts unfiltered; Excel shows it when the file opens. The pivot must be
+    written by the same call under an explicit ``name=``, as for
+    `PivotSlicer`.
+    """
+
+    pivot: str
+    field: str
+    anchor: str = "H2"
+    width: int = 220
+    height: int = 80
+    caption: str | None = None
+    name: str | None = None
+
+    def __post_init__(self) -> None:
+        for required in (self.pivot, self.field):
+            if not isinstance(required, str) or not required:
+                raise ValueError("timeline pivot and field must be non-empty strings")
+        _check_slicer_shape(self.anchor, self.width, self.height, 1)
+        for value in (self.caption, self.name):
+            if value is not None and (not isinstance(value, str) or not value):
+                raise ValueError("timeline caption and name must be non-empty strings or None")
+
+    @property
+    def columns(self) -> int:
+        return 1
+
+    @property
+    def display_name(self) -> str:
+        """``name``, or the field name when none is set."""
+        return self.name or self.field
+
+    @property
+    def display_caption(self) -> str:
+        """``caption``, or the field name when none is set."""
+        return self.caption or self.field
+
+    @property
+    def cache_name(self) -> str:
+        """The defined name that links the cache, e.g. ``Timeline_OrderDate``."""
+        return "Timeline_" + re.sub(r"\W", "_", self.field)
+
+
+def _pivot_specs_by_name(pivots: Any) -> dict[str, Any]:
+    by_name: dict[str, Any] = {}
+    if pivots is None:
+        return by_name
+    if not isinstance(pivots, (list, tuple)):
+        raise TypeError("pivots must be a list of PivotTable objects or None")
+    for spec in pivots:
+        if not hasattr(spec, "rows") or not hasattr(spec, "columns"):
+            raise TypeError("pivots must be PivotTable instances")
+        if getattr(spec, "name", None):
+            by_name[spec.name.casefold()] = spec
+    return by_name
+
+
+def normalize_pivot_slicers(
+    slicers: Any, pivots: Any, used_names: set[str], used_caches: set[str], used_targets: set[tuple[str, str]]
+) -> list[PivotSlicer]:
+    """Validate pivot slicers against this call's named pivots and the names already used."""
+    if not slicers:
+        return []
+    by_name = _pivot_specs_by_name(pivots)
+    names, caches, targets = set(used_names), set(used_caches), set(used_targets)
+    result = []
+    for slicer in slicers:
+        if not isinstance(slicer, PivotSlicer):
+            raise TypeError("pivot_slicers must be PivotSlicer instances")
+        pivot = by_name.get(slicer.pivot.casefold())
+        if pivot is None:
+            raise ValueError(
+                f"pivot slicer pivot {slicer.pivot!r} is not a named pivot written to this sheet; "
+                "give the PivotTable a name="
+            )
+        fields = (*pivot.rows, *pivot.columns, *pivot.filters)
+        if slicer.field.casefold() not in {name.casefold() for name in fields}:
+            raise ValueError(f"pivot field {slicer.field!r} is not a field of pivot {slicer.pivot!r}")
+        key = (f"pivot:{slicer.pivot.casefold()}", slicer.field.casefold())
+        if key in targets:
+            raise ValueError(f"field {slicer.field!r} of pivot {slicer.pivot!r} already has a slicer")
+        if slicer.display_name.casefold() in names:
+            raise ValueError(f"duplicate slicer name {slicer.display_name!r}; pass name=")
+        if slicer.cache_name.casefold() in caches:
+            raise ValueError(f"slicer cache name {slicer.cache_name!r} is already used by another slicer")
+        names.add(slicer.display_name.casefold())
+        caches.add(slicer.cache_name.casefold())
+        targets.add(key)
+        result.append(slicer)
+    return result
+
+
+def normalize_timelines(
+    timelines: Any, pivots: Any, used_names: set[str], used_caches: set[str], used_targets: set[tuple[str, str]]
+) -> list[Timeline]:
+    """Validate timelines against this call's named pivots and the names already used.
+
+    The timeline field must be one of the pivot's row, column or page fields
+    (its dates are read from the pivot's shared items at write time).
+    """
+    if not timelines:
+        return []
+    by_name = _pivot_specs_by_name(pivots)
+    names, caches, targets = set(used_names), set(used_caches), set(used_targets)
+    result = []
+    for timeline in timelines:
+        if not isinstance(timeline, Timeline):
+            raise TypeError("timelines must be Timeline instances")
+        pivot = by_name.get(timeline.pivot.casefold())
+        if pivot is None:
+            raise ValueError(
+                f"timeline pivot {timeline.pivot!r} is not a named pivot written to this sheet; "
+                "give the PivotTable a name="
+            )
+        fields = (*pivot.rows, *pivot.columns, *pivot.filters)
+        if timeline.field.casefold() not in {name.casefold() for name in fields}:
+            raise ValueError(f"pivot field {timeline.field!r} is not a field of pivot {timeline.pivot!r}")
+        key = (f"timeline:{timeline.pivot.casefold()}", timeline.field.casefold())
+        if key in targets:
+            raise ValueError(f"field {timeline.field!r} of pivot {timeline.pivot!r} already has a timeline")
+        if timeline.display_name.casefold() in names:
+            raise ValueError(f"duplicate timeline name {timeline.display_name!r}; pass name=")
+        if timeline.cache_name.casefold() in caches:
+            raise ValueError(f"timeline cache name {timeline.cache_name!r} is already used by another slicer")
+        names.add(timeline.display_name.casefold())
+        caches.add(timeline.cache_name.casefold())
+        targets.add(key)
+        result.append(timeline)
+    return result
+
+
+def pivot_cache_uid(pivot_name: str, cache_name: str) -> int:
+    """The stable 32-bit id binding a pivot's slicer/timeline caches to its cache.
+
+    Excel writes the same value into the pivot cache definition's extLst and
+    into every slicer/timeline cache of that pivot, so it derives from the
+    pivot alone (``cache_name`` is accepted for call-site symmetry).
+    """
+    return _uuid.uuid5(_uuid.NAMESPACE_URL, f"xlspy:pivot-slicer-cache:{pivot_name}").int & 0xFFFFFFFF or 1
+
+
+def pivot_slicer_cache_xml(slicer: PivotSlicer, pivot_name: str, tab_id: int, cache_id: int, item_count: int) -> str:
+    """The pivot slicer cache part: the pivot, its tab, and every item selected."""
+    items = "".join(f'<i x="{index}" s="1"/>' for index in range(item_count))
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<slicerCacheDefinition xmlns="{X14}" '
+        f'name="{_attr(slicer.cache_name)}" sourceName="{_attr(slicer.field)}">'
+        f'<pivotTables><pivotTable tabId="{tab_id}" name="{_attr(pivot_name)}"/></pivotTables>'
+        f'<data><tabular pivotCacheId="{cache_id}"><items count="{item_count}">{items}</items></tabular></data>'
+        "</slicerCacheDefinition>"
+    )
+
+
+def _date_text(value: _datetime.date) -> str:
+    return f"{value.isoformat()}T00:00:00"
+
+
+def timeline_cache_xml(
+    timeline: Timeline, pivot_name: str, tab_id: int, cache_id: int, start: _datetime.date, end: _datetime.date
+) -> str:
+    """The timeline cache part: the pivot and the date bounds it spans."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<timelineCacheDefinition xmlns="{X15}" '
+        f'name="{_attr(timeline.cache_name)}" sourceName="{_attr(timeline.field)}">'
+        f'<pivotTables><pivotTable tabId="{tab_id}" name="{_attr(pivot_name)}"/></pivotTables>'
+        f'<state minimalRefreshVersion="6" lastRefreshVersion="6" pivotCacheId="{cache_id}" filterType="unknown">'
+        f'<bounds startDate="{_date_text(start)}" endDate="{_date_text(end)}"/></state>'
+        "</timelineCacheDefinition>"
+    )
+
+
+def timeline_part_xml(timeline: Timeline, scroll: _datetime.date) -> str:
+    """The ``timelines`` part: one timeline at the month level, unfiltered."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<timelines xmlns="{X15}">'
+        f'<timeline name="{_attr(timeline.display_name)}" cache="{_attr(timeline.cache_name)}" '
+        f'caption="{_attr(timeline.display_caption)}" level="2" selectionLevel="2" '
+        f'scrollPosition="{_date_text(scroll)}"/>'
+        "</timelines>"
+    )
+
+
+_TIMESLICER_DRAWING = "http://schemas.microsoft.com/office/drawing/2012/timeslicer"
+_TIMELINE_FALLBACK_TEXT = (
+    "This shape represents a timeline. Timelines are supported in Excel 2013 and newer. "
+    "Do not move or resize this shape."
+)
+
+
+def timeline_frame_xml(timeline: Timeline, object_id: int) -> str:
+    """The drawing object for one timeline: a timeslicer frame, with a shape for old Excel."""
+    first_col, first_row, _, _ = parse_cell_range(timeline.anchor)
+    cx = timeline.width * _EMU_PER_PIXEL
+    cy = timeline.height * _EMU_PER_PIXEL
+    name = _attr(timeline.display_name)
+    return (
+        "<oneCellAnchor>"
+        f"<from><col>{first_col}</col><colOff>0</colOff>"
+        f"<row>{first_row}</row><rowOff>0</rowOff></from>"
+        f'<ext cx="{cx}" cy="{cy}"/>'
+        f'<mc:AlternateContent xmlns:mc="{_MC_NS}">'
+        f'<mc:Choice xmlns:tsle="{_TIMESLICER_DRAWING}" Requires="tsle">'
+        '<graphicFrame macro=""><nvGraphicFramePr>'
+        f'<cNvPr id="{object_id}" name="{name}"/>'
+        "<cNvGraphicFramePr/></nvGraphicFramePr>"
+        '<xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xfrm>'
+        f'<a:graphic><a:graphicData uri="{_TIMESLICER_DRAWING}">'
+        f'<tsle:timeslicer xmlns:tsle="{_TIMESLICER_DRAWING}" name="{name}"/>'
+        "</a:graphicData></a:graphic></graphicFrame>"
+        "</mc:Choice>"
+        "<mc:Fallback>"
+        '<sp macro="" textlink=""><nvSpPr><cNvPr id="0" name=""/>'
+        '<cNvSpPr><a:spLocks noTextEdit="1"/></cNvSpPr></nvSpPr>'
+        '<spPr><a:xfrm><a:off x="0" y="0"/>'
+        f'<a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
+        '<a:solidFill><a:prstClr val="white"/></a:solidFill>'
+        '<a:ln w="1"><a:solidFill><a:prstClr val="green"/></a:solidFill></a:ln></spPr>'
+        '<txBody><a:bodyPr vertOverflow="clip" horzOverflow="clip"/><a:lstStyle/>'
+        f'<a:p><a:r><a:rPr lang="en-US" sz="1100"/><a:t>{saxutils.escape(_TIMELINE_FALLBACK_TEXT)}</a:t>'
+        "</a:r></a:p></txBody></sp>"
+        "</mc:Fallback></mc:AlternateContent>"
+        "<clientData/></oneCellAnchor>"
+    )
 
 
 def normalize_slicers(
@@ -215,9 +525,18 @@ def slicer_frame_xml(slicer: Slicer, object_id: int) -> str:
 
 
 __all__ = [
+    "PivotSlicer",
     "Slicer",
+    "Timeline",
+    "normalize_pivot_slicers",
     "normalize_slicers",
+    "normalize_timelines",
+    "pivot_cache_uid",
+    "pivot_slicer_cache_xml",
     "slicer_part_xml",
     "slicer_cache_xml",
     "slicer_frame_xml",
+    "timeline_cache_xml",
+    "timeline_frame_xml",
+    "timeline_part_xml",
 ]

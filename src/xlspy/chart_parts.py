@@ -40,7 +40,7 @@ from .charts import (
 )
 from .refs import parse_cell_range, quote_sheet_name
 from .shapes import shape_frame_xml, EMU_PER_PIXEL as EMU_PER_PIXEL
-from .slicers import slicer_frame_xml, _MC_NS as _MC_NS
+from .slicers import slicer_frame_xml, timeline_frame_xml, _MC_NS as _MC_NS
 from ._text import _attr as _attr
 from .excel_dates import datetime_to_serial
 from .formats import _unwrap_cell
@@ -879,6 +879,7 @@ def drawing_xml(
     images: Sequence[Any] = (),
     shapes: Sequence[Any] = (),
     slicers: Sequence[Any] = (),
+    timelines: Sequence[Any] = (),
 ) -> str:
     """``wsDr`` part; relationship ids run charts first, then pictures.
 
@@ -895,6 +896,10 @@ def drawing_xml(
     frames.extend(shape_frame_xml(shape, offset + position) for position, shape in enumerate(shapes, start=1))
     offset += len(shapes)
     frames.extend(slicer_frame_xml(slicer, offset + position) for position, slicer in enumerate(slicers, start=1))
+    offset += len(slicers)
+    frames.extend(
+        timeline_frame_xml(timeline, offset + position) for position, timeline in enumerate(timelines, start=1)
+    )
     return (
         "<wsDr "
         'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '

@@ -23,7 +23,9 @@ from ._metadata import SheetProtection, replace_element
 from .ignored_errors import ignored_errors_xml
 from ._extlst import (
     EXT_SHEET_SLICER_LIST,
+    EXT_SHEET_TIMELINE_LIST,
     REL_SLICER,
+    REL_TIMELINE,
     X14,
     X15,
     ext,
@@ -189,7 +191,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
                 segment.finish()
                 segment = None
             table_rels, table_bounds = self._register_tables(spec.tables, sheet_id, body, table_totals)
-            rels, link_rels, drawing_rid, slicer_rids = self._register_sheet_parts(
+            rels, link_rels, drawing_rid, slicer_rids, timeline_rids = self._register_sheet_parts(
                 sheet_id,
                 sheet_index,
                 spec,
@@ -227,6 +229,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
                 sheet_name,
                 spec,
                 slicer_rids,
+                timeline_rids,
             )
             if rels:
                 self._sheet_rels[sheet_id] = rels
@@ -266,7 +269,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
         body: Any,
         table_rels: list[tuple[str, str, str, bool]],
         pivots: list[Any],
-    ) -> tuple[list[tuple[str, str, str, bool]], list[Any], str | None, list[str]]:
+    ) -> tuple[list[tuple[str, str, str, bool]], list[Any], str | None, list[str], list[str]]:
         """Record the parts a written sheet refers to (hyperlinks, pivots, drawing,
         slicers, shapes, charts, images, print settings) and number their
         relationships after the tables'. Returns the relationships, the hyperlink
@@ -285,18 +288,27 @@ class _XlsxSheetMixin(_XlsxWriterHost):
                 )
             )
         slicer_parts = self._resolve_slicers(spec.slicers)
+        pivot_slicer_parts = self._resolve_pivot_slicers(spec.pivot_slicers, pivots)
+        timeline_parts = self._resolve_timelines(spec.timelines, pivots)
         drawing_rid = None
-        if spec.charts or spec.images or spec.shapes or slicer_parts:
+        if spec.charts or spec.images or spec.shapes or slicer_parts or pivot_slicer_parts or timeline_parts:
             drawing_rid = f"rId{len(rels) + 1}"
             rels.append((drawing_rid, _REL_DRAWING, f"../drawings/drawing{sheet_id}.xml", False))
             self._sheet_drawings.add(sheet_id)
         slicer_rids = []
-        for _slicer, part_no in slicer_parts:
+        for _slicer, part_no in [*slicer_parts, *pivot_slicer_parts]:
             rid = f"rId{len(rels) + 1}"
             rels.append((rid, REL_SLICER, f"../slicers/slicer{part_no}.xml", False))
             slicer_rids.append(rid)
-        if slicer_parts:
-            self._sheet_slicers[sheet_id] = [slicer for slicer, _ in slicer_parts]
+        timeline_rids = []
+        for _timeline, part_no in timeline_parts:
+            rid = f"rId{len(rels) + 1}"
+            rels.append((rid, REL_TIMELINE, f"../timelines/timeline{part_no}.xml", False))
+            timeline_rids.append(rid)
+        if slicer_parts or pivot_slicer_parts:
+            self._sheet_slicers[sheet_id] = [slicer for slicer, _ in [*slicer_parts, *pivot_slicer_parts]]
+        if timeline_parts:
+            self._sheet_timelines[sheet_id] = [timeline for timeline, _ in timeline_parts]
         if spec.shapes:
             self._sheet_shapes[sheet_id] = spec.shapes
         if spec.charts:
@@ -309,7 +321,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
         for row_idx, col_idx, link in body.hyperlinks:
             if link.is_internal:
                 self._internal_links.append((sheet_index, link.location))
-        return rels, link_rels, drawing_rid, slicer_rids
+        return rels, link_rels, drawing_rid, slicer_rids, timeline_rids
 
     def _place_pivots(self, feeders: list[PivotFeeder], sheet_name: str, row_sink: Any, body: Any) -> list[Any]:
         """Number the pivots this sheet's rows fed, append those that land on this
@@ -342,6 +354,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
         sheet_name: str,
         spec: SheetSpec,
         slicer_rids: list[str],
+        timeline_rids: list[str] | None = None,
     ) -> str:
         """Add the protection, ignored errors, comment parts (to ``rels``) and the
         sparkline and slicer extensions to the sheet's closing XML."""
@@ -380,6 +393,11 @@ class _XlsxSheetMixin(_XlsxWriterHost):
             items = "".join(f'<x14:slicer r:id="{rid}"/>' for rid in slicer_rids)
             sheet_exts.append(
                 ext(EXT_SHEET_SLICER_LIST, f"<x14:slicerList>{items}</x14:slicerList>", ("x14", X14), ("x15", X15))
+            )
+        if timeline_rids:
+            items = "".join(f'<x15:timelineRef r:id="{rid}"/>' for rid in timeline_rids)
+            sheet_exts.append(
+                ext(EXT_SHEET_TIMELINE_LIST, f"<x15:timelineRefs>{items}</x15:timelineRefs>", ("x15", X15))
             )
         extensions = ext_list(sheet_exts)
         if extensions:
