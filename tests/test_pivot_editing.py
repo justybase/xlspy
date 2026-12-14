@@ -11,6 +11,7 @@ from xlspy import (
     PivotTable,
     PivotValue,
     UnsupportedFeatureError,
+    XlsbWriter,
     XlsxWriter,
     load_workbook,
 )
@@ -320,6 +321,83 @@ def test_renaming_a_range_source_sheet_updates_the_cache(tmp_path):
     with zipfile.ZipFile(path) as archive:
         cache = archive.read("xl/pivotCache/pivotCacheDefinition1.xml")
     assert b'sheet="Current"' in cache
+
+
+def make_xlsb_pivot_book(path):
+    table = ExcelTable("SalesTable", "A1:D5")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[
+                PivotTable(
+                    source=table,
+                    rows="Region",
+                    columns="Quarter",
+                    values=[PivotValue("Sales", "average", number_format="#,##0")],
+                    filters="Units",
+                    location="A8",
+                )
+            ],
+        )
+    return path
+
+
+def test_loaded_xlsb_pivot_is_read_into_the_model(tmp_path):
+    path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    workbook = load_workbook(path)
+    try:
+        pivots = workbook["Data"].pivots
+        assert len(pivots) == 1
+        pivot = pivots[0]
+        assert pivot.name == "PivotTable1"
+        assert pivot.location == "A8:D12"
+        assert pivot.row_fields == ("Region",)
+        assert pivot.col_fields == ("Quarter",)
+        assert pivot.page_fields == ("Units",)
+        assert [(d.field, d.function, d.number_format) for d in pivot.data_fields] == [("Sales", "average", "#,##0")]
+        assert pivot.source_name == "SalesTable"
+        assert pivot.supports_edit is False
+        assert "XLSB" in pivot.unsupported_reason
+    finally:
+        workbook.close()
+
+
+def test_editing_an_xlsb_pivot_is_refused_at_save(tmp_path):
+    path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].pivots[0].data_fields[0].function = "sum"
+        with pytest.raises(UnsupportedFeatureError, match="XLSB"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+
+
+def test_removing_an_xlsb_pivot_is_refused_at_save(tmp_path):
+    path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].pivots.pop(0)
+        with pytest.raises(UnsupportedFeatureError, match="XLSB"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+
+
+def test_noop_xlsb_save_keeps_pivot_parts(tmp_path):
+    path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    before = {name: zipfile.ZipFile(path).read(name) for name in pivot_parts(path)}
+    assert before
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"]["F1"] = "note"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    after = {name: zipfile.ZipFile(path).read(name) for name in pivot_parts(path)}
+    assert after == before
 
 
 def test_unsupported_pivot_is_preserved_and_edit_refused(tmp_path):

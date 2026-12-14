@@ -31,6 +31,7 @@ from ..reader import ExcelReader, _get_date_num_fmt_ids
 from ..refs import column_label, parse_cell_range
 from ..xlsb_updater import XlsbUpdater
 from ..chart_reader import read_drawing, read_chartsheet
+from ..pivot_reader import read_pivots_xlsb
 from ._objects import note_unread
 from ..updater_utils import resolve_zip_target
 from ._model import CELL_SLOTS, AutoFilter, Cell, DefinedNameList, NamedStyleList, Workbook, Worksheet
@@ -407,6 +408,10 @@ def _load_sheet(
     _read_rules(sheet, records, formula_context, workbook._styles)
     _attach_xlsb_comments(sheet, reader, name)
     _attach_threaded_comments(sheet, handle.package, sheet_path)
+    try:
+        read_pivots_xlsb(handle.package, sheet, sheet_path, getattr(workbook._styles, "num_formats", None))
+    except (KeyError, ValueError, struct.error, IndexError):
+        pass
     workbook._sheets.append(sheet)
     return formula_context
 

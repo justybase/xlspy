@@ -15,6 +15,7 @@ from ..refs import parse_cell_range
 from . import _props
 from ._loaded import _save_hyperlinks, _value_for_save
 from ._drawings import check_removals, remember_drawing_objects, remove_drawing_objects, save_chart_edits
+from ._pivot_edit import removed_pivots
 from ._chartsheets import check_chartsheets
 from ._xlsb_chartsheets import add_chartsheets_xlsb
 from ._xlsb_drawings import add_drawing_objects
@@ -124,6 +125,10 @@ def _reject_unsupported_sheet_edits(sheet: Worksheet) -> None:
     if _is_new(sheet):
         return
     check_removals(sheet)
+    if removed_pivots(sheet):
+        raise UnsupportedFeatureError("removing a pivot table from a loaded XLSB workbook is not supported yet")
+    if any(pivot._is_edited() for pivot in sheet._pivots):
+        raise UnsupportedFeatureError("editing a pivot table in a loaded XLSB workbook is not supported yet")
     saved = sheet._saved_object_signatures or {}
     current = object_signatures(sheet)
     check_unread(

@@ -13,6 +13,7 @@ from typing import Any
 
 from ._metadata import local_name as _local
 from ._safe_xml import fromstring as safe_fromstring
+from ._xlsb_pivots import decode_pivot_cache, decode_pivot_table
 from .comments import rels_path, resolve_part
 from .pivots import SUPPORTED_PIVOT_FUNCTIONS, _SUBTOTAL_FUNCTIONS, LoadedPivotField, LoadedPivotTable
 from .styles.numbers import BUILTIN_FORMATS
@@ -264,4 +265,69 @@ def read_pivots(
     sheet._pivots.extend(pivots_in_package(package, sheet_path, rels))
 
 
-__all__ = ["pivots_in_package", "read_pivot", "read_pivots", "table_names_in_package"]
+def _resolve_field_names(field_names: list[str], indexes: list[int]) -> tuple[str, ...]:
+    return tuple(field_names[i] if 0 <= i < len(field_names) else str(i) for i in indexes if i >= 0)
+
+
+def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[int, str] | None = None) -> None:
+    """Attach an XLSB sheet's pivot tables to the model, read-only for now."""
+    formats = formats or {}
+    pivot_parts = [
+        target
+        for target, kind, _rid in _relationships(package, sheet_path)
+        if kind.rsplit("/", 1)[-1] == "pivotTable" and target.endswith(".bin")
+    ]
+    for part in dict.fromkeys(pivot_parts):
+        if not package.has(part):
+            continue
+        cache_part = _rel_target(package, part, "pivotCacheDefinition")
+        field_names: list[str] = []
+        source_name = source_sheet = source_ref = None
+        records_part = None
+        if cache_part and package.has(cache_part):
+            field_names, source_name, source_sheet, source_ref = decode_pivot_cache(package.get(cache_part))
+            records_part = _rel_target(package, cache_part, "pivotCacheRecords")
+        facts = decode_pivot_table(package.get(part))
+
+        row_fields = facts["row_fields"] or [i for i, axis in enumerate(facts["vd_axes"]) if axis & 0x01]
+        col_fields = facts["col_fields"] or [i for i, axis in enumerate(facts["vd_axes"]) if axis & 0x02]
+        data_fields: list[LoadedPivotField] = []
+        for column, function, caption, numfmt in facts["data_fields"]:
+            fmt_id = int(numfmt) if numfmt else None
+            field_name = field_names[column] if 0 <= column < len(field_names) else str(column)
+            data_fields.append(
+                LoadedPivotField(
+                    field=field_name,
+                    function=str(function),
+                    name=str(caption) if caption is not None else None,
+                    number_format=(formats.get(fmt_id) or BUILTIN_FORMATS.get(fmt_id)) if fmt_id else None,
+                    _num_fmt_id=fmt_id,
+                )
+            )
+        sheet._pivots.append(
+            LoadedPivotTable(
+                name=str(facts["name"]),
+                cache_id=int(facts["cache_id"]),
+                location=str(facts["location"]),
+                row_fields=_resolve_field_names(field_names, row_fields),
+                col_fields=_resolve_field_names(field_names, col_fields),
+                page_fields=_resolve_field_names(field_names, facts["page_fields"]),
+                data_fields=data_fields,
+                style=facts["style"] if isinstance(facts["style"], str) else None,
+                autofit_columns=bool(facts["autofit_columns"]),
+                data_caption=str(facts["data_caption"]),
+                source_name=source_name,
+                source_sheet=source_sheet,
+                source_ref=source_ref,
+                _part=part,
+                _cache_part=cache_part,
+                _records_part=records_part,
+                _sheet_part=sheet_path,
+                _supports_edit=False,
+                _unsupported_reason="editing XLSB pivot tables is not supported yet",
+                _field_names=tuple(field_names),
+            )
+        )
+
+
+__all__ = ["pivots_in_package", "read_pivot", "read_pivots", "read_pivots_xlsb", "table_names_in_package"]

@@ -31,6 +31,7 @@ _FORMATS = ("csv", "jsonl", "json")
 def _object_counts(sheet: Any) -> dict[str, int]:
     return {
         "tables": len(getattr(sheet, "tables", [])),
+        "pivots": len(getattr(sheet, "pivots", [])),
         "charts": len(getattr(sheet, "charts", [])),
         "images": len(getattr(sheet, "images", [])),
         "comments": len(getattr(sheet, "_comments", {})),
@@ -79,6 +80,7 @@ def _print_inspect(info: dict[str, Any]) -> None:
             f"{name}={sheet[name]}"
             for name in (
                 "tables",
+                "pivots",
                 "charts",
                 "images",
                 "comments",

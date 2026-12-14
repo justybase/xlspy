@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import struct
 import uuid
+from typing import Any
 
-from ._xlsb_metadata import wide_string
+from ._xlsb_metadata import read_wide, records, wide_string
 from .biff_utils import build_record
 from .pivots import _BLANK, PivotRender, _is_number, _sort_key, _Stats
-from .refs import parse_cell_range
+from .refs import column_label, parse_cell_range
 
 CT_PIVOT_TABLE_BIN = "application/vnd.ms-excel.pivotTable"
 CT_PIVOT_CACHE_BIN = "application/vnd.ms-excel.pivotCacheDefinition"
@@ -362,6 +363,106 @@ def pivot_table_bin(render: PivotRender, data_field_format_ids: list[int | None]
     parts.append(_VIEW_TAIL)
     parts.append(build_record(_END_VIEW))
     return b"".join(parts)
+
+
+_XLSB_CODE_FUNCTIONS = {code: name for name, code in _XLSB_SUBTOTAL_CODES.items()}
+
+
+def _wide_at(payload: bytes, offset: int) -> tuple[str, int] | None:
+    if offset < 0 or offset + 4 > len(payload):
+        return None
+    try:
+        return read_wide(payload, offset)
+    except (ValueError, struct.error, UnicodeDecodeError):
+        return None
+
+
+def _trailing_pair(payload: bytes) -> tuple[int, str, str] | None:
+    """The last two wide strings ending exactly at the payload end, and where the first starts."""
+    best: tuple[int, str, str] | None = None
+    for offset in range(len(payload) - 8):
+        first = _wide_at(payload, offset)
+        if first is None:
+            continue
+        second = _wide_at(payload, first[1])
+        if second is not None and second[1] == len(payload):
+            best = (offset, first[0], second[0])
+    return best
+
+
+def decode_pivot_cache(data: bytes) -> tuple[list[str], str | None, str | None, str | None]:
+    """Field names and source of a cache definition part: ``(names, table, sheet, ref)``."""
+    names: list[str] = []
+    source_name = source_sheet = source_ref = None
+    for record, payload in records(data):
+        if record.record_id == _SOURCE_RANGE:
+            parsed = _wide_at(payload, 3)
+            if parsed is not None and parsed[1] == len(payload):
+                source_name = parsed[0]
+            else:
+                pair = _trailing_pair(payload)
+                if pair is not None:
+                    source_sheet, source_ref = pair[1], pair[2]
+        elif record.record_id == _FIELD:
+            parsed = _wide_at(payload, 20)
+            if parsed is not None and parsed[1] == len(payload):
+                names.append(parsed[0])
+            else:
+                pair = _trailing_pair(payload)
+                names.append(pair[2] if pair is not None else "")
+    return names, source_name, source_sheet, source_ref
+
+
+def decode_pivot_table(data: bytes) -> dict[str, Any]:
+    """The facts of a pivot table part the loaded model exposes."""
+    facts: dict[str, Any] = {
+        "name": "",
+        "cache_id": 0,
+        "data_caption": "Values",
+        "autofit_columns": False,
+        "location": "",
+        "vd_axes": [],
+        "row_fields": [],
+        "col_fields": [],
+        "page_fields": [],
+        "data_fields": [],
+        "style": None,
+    }
+    for record, payload in records(data):
+        kind = record.record_id
+        if kind == _VIEW:
+            pair = _trailing_pair(payload)
+            if pair is not None and pair[0] >= 4:
+                facts["cache_id"] = struct.unpack_from("<I", payload, pair[0] - 4)[0]
+                facts["name"], facts["data_caption"] = pair[1], pair[2]
+            facts["autofit_columns"] = bool(
+                len(payload) > _AUTOFORMAT_BYTE and payload[_AUTOFORMAT_BYTE] & _AUTOFORMAT_MASK
+            )
+        elif kind == _LOCATION and len(payload) >= 32:
+            first_row, last_row, first_col, last_col = struct.unpack_from("<4I", payload, 0)
+            facts["location"] = f"{column_label(first_col)}{first_row + 1}:{column_label(last_col)}{last_row + 1}"
+        elif kind == _VD:
+            facts["vd_axes"].append(payload[0] if payload else 0)
+        elif kind in (_ROW_FIELDS, _COL_FIELDS) and len(payload) >= 4:
+            count = struct.unpack_from("<I", payload, 0)[0]
+            indexes = [
+                struct.unpack_from("<i", payload, 4 + 4 * i)[0] for i in range(min(count, (len(payload) - 4) // 4))
+            ]
+            facts["row_fields" if kind == _ROW_FIELDS else "col_fields"] = indexes
+        elif kind == _PI and len(payload) >= 4:
+            facts["page_fields"].append(struct.unpack_from("<I", payload, 0)[0])
+        elif kind == _DI and len(payload) >= 25:
+            column, code, _b1, _b2, _b3, numfmt = struct.unpack_from("<6I", payload, 0)
+            caption = _wide_at(payload, 25)
+            function = _XLSB_CODE_FUNCTIONS.get(code, f"code{code}")
+            facts["data_fields"].append((column, function, caption[0] if caption else None, numfmt))
+        elif kind == _STYLE and len(payload) >= 2:
+            try:
+                style = read_wide(payload, 2, nullable=True)[0]
+            except (ValueError, struct.error, UnicodeDecodeError):
+                style = None
+            facts["style"] = style
+    return facts
 
 
 def workbook_pivot_caches_bin(cache_ids: list[tuple[int, str]]) -> bytes:
