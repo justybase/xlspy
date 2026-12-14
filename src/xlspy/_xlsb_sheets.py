@@ -24,7 +24,7 @@ from ._safe_xml import fromstring as safe_fromstring
 from ._metadata import CT, PKG_REL, REL, element_bytes as _xml
 from ._sheet_common import STATE_CODES, STATE_NAMES, check_sheet_state, next_sheet_part
 from ._xlsb_formulas import SUP_SELF, FormulaContext, parsed_formula
-from ._slicer_cleanup import dict_adapter, prune_slicers
+from ._slicer_cleanup import dict_adapter, drop_xlsb_pivot_parts, prune_slicers, rewrite_xlsb_pivot_cache_ids
 from ._xlsb_metadata import read_wide, records, wide_string
 from ._xlsb_pivots import decode_pivot_cache, decode_pivot_table
 from ._xlsb_table_part import table_catalog
@@ -258,30 +258,19 @@ class XlsbSheetsMixin:
 
         parts: dict[str, Any] = {}
         dropped: list[str] = []
+        adapter = dict_adapter(package, parts, dropped, sheet_names=list(self._sheets))
         if pivots_on_sheet:
-            from .workbook._objects import _Package, _resolve_part_target
-            from .workbook._pivot_edit import _drop_xlsb_pivot, _rewrite_xlsb_pivot_cache_ids
-
-            staged = _Package(self)
-            rel_by_target: dict[str, str] = {}
-            for node in staged.rels("xl/workbook.bin"):
-                target = node.get("Target")
-                if target and node.get("TargetMode") != "External":
-                    rel_by_target[_resolve_part_target("xl/workbook.bin", target)] = node.get("Id") or ""
-            for pivot in pivots_on_sheet:
-                _drop_xlsb_pivot(staged, pivot, remaining_caches)
+            rel_by_target = {target: rid for target, _kind, rid in adapter.relationships("xl/workbook.bin") if rid}
+            drop_xlsb_pivot_parts(adapter, pivots_on_sheet, remaining_caches)
             remaining_pairs = [
                 (cache_id, rel_by_target[part]) for cache_id, part in remaining_caches.items() if part in rel_by_target
             ]
-            staged.set(
-                "xl/workbook.bin",
-                _rewrite_xlsb_pivot_cache_ids(staged.require("xl/workbook.bin"), remaining_pairs),
-            )
-            staged.commit()
+            data = adapter.get("xl/workbook.bin")
+            if data is not None:
+                adapter.set("xl/workbook.bin", rewrite_xlsb_pivot_cache_ids(data, remaining_pairs))
 
         # Table slicers and pivot slicers/timelines on the sheet go with it,
         # and so do the workbook-level caches only they used.
-        adapter = dict_adapter(package, parts, dropped, sheet_names=list(self._sheets))
         prune_slicers(adapter, sheet_parts={path})
         adapter.flush_types()
 

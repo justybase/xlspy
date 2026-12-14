@@ -22,9 +22,15 @@ from decimal import Decimal
 from typing import Any
 from xml.etree import ElementTree as ET
 
-from .._metadata import PKG_REL, element_bytes as _bytes
+from .._metadata import PKG_REL
 from .._package_handle import PackageHandle
-from .._slicer_cleanup import prune_slicers, staged_adapter
+from .._slicer_cleanup import (
+    drop_xlsb_pivot_parts,
+    drop_xlsx_pivot_parts,
+    prune_slicers,
+    rewrite_xlsb_pivot_cache_ids,
+    staged_adapter,
+)
 from .._xlsb_metadata import records as _xlsb_records, wide_string as _wide
 from .._xlsb_pivots import _XLSB_SUBTOTAL_CODES, _trailing_pair, pivot_layout_bin, pivot_location_payload
 from ..biff_utils import build_record as _build
@@ -46,16 +52,13 @@ from ..pivots import (
 from ..refs import column_label, parse_cell_range
 from ..styles import ExcelTable
 from .._text import _attr
-from ._drawings import _drop_part, _referenced
-from ._objects import _Package, _rels_path, _resolve_part_target, remember_pivots
+from ._objects import _Package, _resolve_part_target, remember_pivots
 
 _ROOT_TAG = re.compile(r"<([\w.-]+:)?pivotTableDefinition\b[^>]*>", re.S)
 _CACHE_TAG = re.compile(r"<([\w.-]+:)?pivotCacheDefinition\b[^>]*>", re.S)
 _LOCATION_TAG = re.compile(r"<([\w.-]+:)?location\b[^>]*?(/?)>", re.S)
 _STYLE_TAG = re.compile(r"<([\w.-]+:)?pivotTableStyleInfo\b[^>]*?(/?)>", re.S)
 _DATA_FIELD_TAG = re.compile(r"<([\w.-]+:)?dataField\b[^>]*?(/?)>", re.S)
-_PIVOT_CACHE_TAG = re.compile(r"<([\w.-]+:)?pivotCache\b[^>]*?(?:/>|>.*?</(?:[\w.-]+:)?pivotCache\s*>)", re.S)
-_PIVOT_CACHES_BLOCK = re.compile(r"<([\w.-]+:)?pivotCaches\b[^>]*>(.*?)</(?:[\w.-]+:)?pivotCaches\s*>", re.S)
 _WORKSHEET_SOURCE_TAG = re.compile(r"<([\w.-]+:)?worksheetSource\b[^>]*>", re.S)
 
 
@@ -99,7 +102,7 @@ def _forget_removed_slicers(
             pass
 
 
-def _sheet_names(workbook: Any) -> list[str]:
+def _workbook_sheet_names(workbook: Any) -> list[str]:
     return [getattr(sheet, "_original_title", None) or sheet.title for sheet in workbook._sheets]
 
 
@@ -261,59 +264,9 @@ def _patch_cache_refresh(xml: str) -> str:
     return _CACHE_TAG.sub(lambda match: _pivot_set_attr(match.group(0), "refreshOnLoad", "1"), xml, count=1)
 
 
-def _remove_cache_entry(workbook_xml: str, cache_id: int) -> str:
-    def keep_unused(match: re.Match[str]) -> str:
-        return "" if _attr_value(match.group(0), "cacheId") == str(cache_id) else match.group(0)
-
-    xml = _PIVOT_CACHE_TAG.sub(keep_unused, workbook_xml)
-
-    def drop_empty(match: re.Match[str]) -> str:
-        return "" if not match.group(2).strip() else match.group(0)
-
-    return _PIVOT_CACHES_BLOCK.sub(drop_empty, xml)
-
-
 def _remove_pivot_parts(package: _Package, pivots: list[Any], remaining_cache_ids: set[int]) -> None:
     """Drop the parts and relationships of ``pivots`` from the staged package."""
-    ET.register_namespace("", PKG_REL)
-    for pivot in pivots:
-        part = pivot._part
-        if part and pivot._sheet_part:
-            rels = package.rels(pivot._sheet_part)
-            changed = False
-            for node in list(rels):
-                target = node.get("Target")
-                if target and _resolve_part_target(pivot._sheet_part, target) == part:
-                    rels.remove(node)
-                    changed = True
-            if changed:
-                package.set(_rels_path(pivot._sheet_part), _bytes(rels))
-        if part:
-            _drop_part(package, part)
-        cache_part = pivot._cache_part
-        if not cache_part or pivot.cache_id in remaining_cache_ids:
-            continue
-        workbook_xml = package.require("xl/workbook.xml").decode("utf-8")
-        package.set("xl/workbook.xml", _remove_cache_entry(workbook_xml, pivot.cache_id).encode("utf-8"))
-        workbook_rels = package.rels("xl/workbook.xml")
-        changed = False
-        for node in list(workbook_rels):
-            target = node.get("Target")
-            if (
-                target
-                and node.get("TargetMode") != "External"
-                and _resolve_part_target("xl/workbook.xml", target) == cache_part
-            ):
-                workbook_rels.remove(node)
-                changed = True
-        if changed:
-            package.set(_rels_path("xl/workbook.xml"), _bytes(workbook_rels))
-        if _referenced(package, cache_part, set()):
-            continue
-        records_part = pivot._records_part
-        _drop_part(package, cache_part)
-        if records_part and not _referenced(package, records_part, set()):
-            _drop_part(package, records_part)
+    drop_xlsx_pivot_parts(staged_adapter(package), pivots, remaining_cache_ids)
 
 
 def _source_table(workbook: Any, pivot: Any) -> tuple[Any, ExcelTable] | None:
@@ -832,7 +785,7 @@ def save_pivot_edits(workbook: Any, updater: Any) -> None:
         }
         # Slicers and timelines driven by a removed pivot go with it.
         pruned = prune_slicers(
-            staged_adapter(package, _sheet_names(workbook)),
+            staged_adapter(package, _workbook_sheet_names(workbook)),
             pivot_names=[pivot.name for pivot in removals],
         )
         _forget_removed_slicers(workbook, {pivot.name for pivot in removals}, pruned.cache_names, pruned.removed_parts)
@@ -859,64 +812,6 @@ def save_pivot_edits(workbook: Any, updater: Any) -> None:
         for pivot in sheet._pivots:
             pivot._mark_saved()
         remember_pivots(sheet)
-
-
-def _rewrite_xlsb_pivot_cache_ids(data: bytes, remaining: list[tuple[int, str]]) -> bytes:
-    """Rebuild workbook.bin's pivot cache id list (``BrtBeginPivotCacheIDs``) for the remaining caches."""
-    found = list(_xlsb_records(data))
-    begin = next((i for i, (record, _payload) in enumerate(found) if record.record_id == 0x180), None)
-    if begin is None:
-        return data
-    end = next(i for i in range(begin, len(found)) if found[i][0].record_id == 0x181)
-    start = found[begin][0].header_start
-    stop = found[end][0].data_end
-    if not remaining:
-        return data[:start] + data[stop:]
-    body = b"".join(
-        _build(0x182, struct.pack("<I", cache_id) + _wide(rel_id)) + _build(0x183)
-        for cache_id, rel_id in sorted(remaining)
-    )
-    block = _build(0x180) + body + _build(0x181)
-    return data[:start] + block + data[stop:]
-
-
-def _drop_xlsb_pivot(package: Any, pivot: Any, remaining_caches: dict[int, str]) -> None:
-    """Drop one XLSB pivot's part, sheet relationship and (unshared) cache."""
-    part = pivot._part
-    if part and pivot._sheet_part:
-        rels = package.rels(pivot._sheet_part)
-        changed = False
-        for node in list(rels):
-            target = node.get("Target")
-            if target and _resolve_part_target(pivot._sheet_part, target) == part:
-                rels.remove(node)
-                changed = True
-        if changed:
-            package.set(_rels_path(pivot._sheet_part), _bytes(rels))
-    if part:
-        _drop_part(package, part)
-    cache_part = pivot._cache_part
-    if not cache_part or pivot.cache_id in remaining_caches:
-        return
-    rels = package.rels("xl/workbook.bin")
-    changed = False
-    for node in list(rels):
-        target = node.get("Target")
-        if (
-            target
-            and node.get("TargetMode") != "External"
-            and _resolve_part_target("xl/workbook.bin", target) == cache_part
-        ):
-            rels.remove(node)
-            changed = True
-    if changed:
-        package.set(_rels_path("xl/workbook.bin"), _bytes(rels))
-    if _referenced(package, cache_part, set()):
-        return
-    _drop_part(package, cache_part)
-    records_part = pivot._records_part
-    if records_part and not _referenced(package, records_part, set()):
-        _drop_part(package, records_part)
 
 
 def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str, Any]]:
@@ -948,18 +843,21 @@ def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str
             rel_by_target[_resolve_part_target("xl/workbook.bin", target)] = node.get("Id") or ""
     # Slicers and timelines driven by a removed pivot go with it.
     pruned = prune_slicers(
-        staged_adapter(package, _sheet_names(workbook)),
+        staged_adapter(package, _workbook_sheet_names(workbook)),
         pivot_names=[pivot.name for _sheet, pivot in removals],
     )
     _forget_removed_slicers(
         workbook, {pivot.name for _sheet, pivot in removals}, pruned.cache_names, pruned.removed_parts
     )
-    for _sheet, pivot in removals:
-        _drop_xlsb_pivot(package, pivot, remaining_caches)
+    drop_xlsb_pivot_parts(
+        staged_adapter(package, _workbook_sheet_names(workbook)),
+        [pivot for _sheet, pivot in removals],
+        remaining_caches,
+    )
     remaining_pairs = [
         (cache_id, rel_by_target[part]) for cache_id, part in remaining_caches.items() if part in rel_by_target
     ]
-    package.set("xl/workbook.bin", _rewrite_xlsb_pivot_cache_ids(package.require("xl/workbook.bin"), remaining_pairs))
+    package.set("xl/workbook.bin", rewrite_xlsb_pivot_cache_ids(package.require("xl/workbook.bin"), remaining_pairs))
     package.commit()
     clears_by_sheet: dict[str, dict[str, Any]] = {}
     for sheet, pivot in removals:

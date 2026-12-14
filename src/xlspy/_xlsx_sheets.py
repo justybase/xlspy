@@ -17,7 +17,8 @@ from xml.sax.saxutils import escape as _xml_escape, quoteattr
 
 from ._metadata import CT, MAIN, PKG_REL, REL, element_bytes as _xml, element_pattern, replace_element, tag_attributes
 from ._safe_xml import fromstring as safe_fromstring
-from ._slicer_cleanup import dict_adapter, prune_slicers
+from ._slicer_cleanup import dict_adapter, drop_xlsx_pivot_parts, prune_slicers
+from .pivot_reader import pivots_in_package, table_names_in_package
 from ._sheet_common import SHEET_STATES, check_sheet_state, next_sheet_part
 from ._xml_text import replace_or_add_xml_attribute, unescape_xml_text
 from .comments import rels_path as _part_rels_path
@@ -215,8 +216,6 @@ class XlsxSheetsMixin:
         # Pivots on the sheet go with it (caches too, unless shared); a pivot
         # elsewhere that reads from this sheet blocks the removal, as in the
         # loaded-model save.
-        from .pivot_reader import pivots_in_package, table_names_in_package
-
         pivots_on_sheet: list = []
         remaining_cache_ids: set[int] = set()
         if any(part.startswith("xl/pivotTables/") and part.endswith(".xml") for part in package.names()):
@@ -239,16 +238,13 @@ class XlsxSheetsMixin:
                     raise UnsupportedFeatureError(
                         f"sheet {name!r} holds pivot tables; removing it is not supported yet"
                     )
-        if pivots_on_sheet:
-            from .workbook._pivot_edit import drop_pivot_parts
-
-            drop_pivot_parts(self, pivots_on_sheet, remaining_cache_ids)
-
         updates: dict[str, Any] = {}
         removed: list[str] = []
+        adapter = dict_adapter(package, updates, removed, sheet_names=list(self._sheets))
+        if pivots_on_sheet:
+            drop_xlsx_pivot_parts(adapter, pivots_on_sheet, remaining_cache_ids)
         # Table slicers and pivot slicers/timelines on the sheet go with it,
         # and so do the workbook-level caches only they used.
-        adapter = dict_adapter(package, updates, removed, sheet_names=list(self._sheets))
         prune_slicers(adapter, sheet_parts={path})
         adapter.flush_types()
 

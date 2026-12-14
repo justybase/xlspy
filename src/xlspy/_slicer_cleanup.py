@@ -29,6 +29,7 @@ from ._metadata import local_name as _local
 from ._safe_xml import fromstring as safe_fromstring
 from ._xlsb_metadata import read_wide, records, wide_string
 from ._xlsb_slicers import workbook_slicer_caches_bin, workbook_timelines_bin
+from ._xlsb_formulas import FormulaContext
 from .biff_utils import build_record
 from .comments import rels_path as _rels_path
 from .comments import resolve_part as _resolve_part_target
@@ -41,11 +42,11 @@ _BOOK_TIMELINES, _BOOK_TIMELINE = 0x823, 0x825
 _SHEET_SLICER_LIST, _SHEET_TIMELINES = 0x437, 0x827
 _PIVOT_CACHE_SLICER_ID = 0x42A
 
-_ATTR = re.compile(r"\s([\w.-]+(?::[\w.-]+)?)\s*=\s*\"([^\"]*)\"|\s([\w.-]+(?::[\w.-]+)?)\s*=\s*'([^']*)'")
+_TAG_ATTR_RE = re.compile(r"\s([\w.-]+(?::[\w.-]+)?)\s*=\s*\"([^\"]*)\"|\s([\w.-]+(?::[\w.-]+)?)\s*=\s*'([^']*)'")
 
 
-def _attr_value(tag: str, name: str) -> str | None:
-    for match in _ATTR.finditer(tag):
+def _xml_attr_value(tag: str, name: str) -> str | None:
+    for match in _TAG_ATTR_RE.finditer(tag):
         key = match.group(1) or match.group(3)
         if key is not None and key.rsplit(":", 1)[-1] == name:
             return html.unescape(match.group(2) if match.group(2) is not None else match.group(4))
@@ -214,14 +215,13 @@ class _Adapter:
                 text,
                 "definedName",
                 lambda tag: (
-                    (_attr_value(tag, "name") or "").casefold() in wanted and _attr_value(tag, "localSheetId") is None
+                    (_xml_attr_value(tag, "name") or "").casefold() in wanted
+                    and _xml_attr_value(tag, "localSheetId") is None
                 ),
             )
             if spans:
                 self.set(workbook, _remove_spans(text, spans).encode("utf-8"))
         else:
-            from ._xlsb_formulas import FormulaContext
-
             context = FormulaContext(self._sheet_names, data)
             changed = False
             for name in names:
@@ -412,7 +412,7 @@ def _remove_xml_entries(adapter: _Adapter, part: str, tag: str, names: set[str])
     if data is None:
         return True
     text = data.decode("utf-8")
-    spans = _element_span(text, tag, lambda el: (_attr_value(el, "name") or "").casefold() in names)
+    spans = _element_span(text, tag, lambda el: (_xml_attr_value(el, "name") or "").casefold() in names)
     if not spans:
         return False
     text = _remove_spans(text, spans)
@@ -477,7 +477,7 @@ def _remove_sheet_object_ref(adapter: _Adapter, sheet_part: str, kind: str, rid:
         return
     text = data.decode("utf-8")
     tag = "slicer" if kind == "slicer" else "timelineRef"
-    spans = _element_span(text, tag, lambda el: (_attr_value(el, "id") or "") == rid)
+    spans = _element_span(text, tag, lambda el: (_xml_attr_value(el, "id") or "") == rid)
     if not spans:
         return
     text = _remove_spans(text, spans)
@@ -552,7 +552,7 @@ def _remove_workbook_ext_entries(adapter: _Adapter, workbook: str, rids: set[str
     text = data.decode("utf-8")
     changed = False
     for tag in ("slicerCache", "timelineCacheRef"):
-        spans = _element_span(text, tag, lambda el: (_attr_value(el, "id") or "") in rids)
+        spans = _element_span(text, tag, lambda el: (_xml_attr_value(el, "id") or "") in rids)
         if spans:
             text = _remove_spans(text, spans)
             changed = True
@@ -566,7 +566,9 @@ def _prune_cache_pivots_xml(adapter: _Adapter, cache: _Cache, removed_pivots: se
     if data is None:
         return
     text = data.decode("utf-8")
-    spans = _element_span(text, "pivotTable", lambda el: (_attr_value(el, "name") or "").casefold() in removed_pivots)
+    spans = _element_span(
+        text, "pivotTable", lambda el: (_xml_attr_value(el, "name") or "").casefold() in removed_pivots
+    )
     if spans:
         adapter.set(cache.part, _remove_spans(text, spans).encode("utf-8"))
 
@@ -642,14 +644,41 @@ def _clear_pivot_cache_ext(adapter: _Adapter, pivot_cache_ids: set[int]) -> None
                         break
 
 
+_DRAWING_ANCHOR_TAGS = frozenset(("twoCellAnchor", "oneCellAnchor", "absoluteAnchor"))
+_DRAWING_TAG_RE = re.compile(r"<(/?)([\w.-]+:)?([\w.-]+)\b[^>]*?(/?)>|<!--.*?-->|<\?.*?\?>|<!\[CDATA\[.*?\]\]>", re.S)
+
+
+def _drawing_anchor_spans(xml: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of each anchor element directly under a drawing's root."""
+    spans = []
+    depth = 0
+    start = None
+    for match in _DRAWING_TAG_RE.finditer(xml):
+        if match[3] is None:  # comment, declaration or CDATA
+            continue
+        closing, local, empty = match[1], match[3], match[4]
+        if closing:
+            depth -= 1
+            if depth == 1 and start is not None:
+                spans.append((start, match.end()))
+                start = None
+            continue
+        if depth == 1 and local in _DRAWING_ANCHOR_TAGS:
+            if empty:
+                spans.append((match.start(), match.end()))
+                continue
+            start = match.start()
+        if not empty:
+            depth += 1
+    return spans
+
+
 def _remove_drawing_anchors(adapter: _Adapter, sheet_part: str, names: set[tuple[str, str]]) -> None:
     """Remove the slicer/timeline frames named in ``names`` from the sheet's drawing.
 
     ``names`` holds ``(kind, name)`` pairs; the frame is an ``sle:slicer`` or
     ``tsle:timeslicer`` element inside a top-level anchor.
     """
-    from .workbook._drawings import _top_level_anchors
-
     drawing, drawing_rid = next(
         (
             (target, rid)
@@ -666,16 +695,16 @@ def _remove_drawing_anchors(adapter: _Adapter, sheet_part: str, names: set[tuple
     text = data.decode("utf-8")
     wanted = {name.casefold() for _kind, name in names}
     spans = []
-    for start, end in _top_level_anchors(text):
+    for start, end in _drawing_anchor_spans(text):
         frame = text[start:end]
         tag = "sle:slicer" if re.search(r"<(?:[\w.-]+:)?slicer\b", frame) else "tsle:timeslicer"
         match = re.search(rf"<(?:[\w.-]+:)?{re.escape(tag.rsplit(':', 1)[-1])}\b[^>]*>", frame)
-        if match and (_attr_value(match.group(0), "name") or "").casefold() in wanted:
+        if match and (_xml_attr_value(match.group(0), "name") or "").casefold() in wanted:
             spans.append((start, end))
     if not spans:
         return
     text = _remove_spans(text, spans)
-    if _top_level_anchors(text):
+    if _drawing_anchor_spans(text):
         adapter.set(drawing, text.encode("utf-8"))
     else:
         adapter.drop_part(drawing)
@@ -687,7 +716,7 @@ def _remove_drawing_anchors(adapter: _Adapter, sheet_part: str, names: set[tuple
         if sheet_data is not None and drawing_rid:
             if sheet_part.endswith(".xml"):
                 sheet_text = sheet_data.decode("utf-8")
-                refs = _element_span(sheet_text, "drawing", lambda el: (_attr_value(el, "id") or "") == drawing_rid)
+                refs = _element_span(sheet_text, "drawing", lambda el: (_xml_attr_value(el, "id") or "") == drawing_rid)
                 if refs:
                     adapter.set(sheet_part, _remove_spans(sheet_text, refs).encode("utf-8"))
             elif sheet_part.endswith(".bin"):
@@ -834,3 +863,101 @@ def prune_slicers(
     result.removed_parts = list(dict.fromkeys([*dropped_parts, *adapter.dropped]))
     result.cache_names = dropped_cache_names
     return result
+
+
+# -- dropping pivot tables themselves (both formats, through the adapter) --------
+
+
+def _referenced_elsewhere(adapter: _Adapter, part: str) -> bool:
+    """Whether a relationship of any other part targets ``part``."""
+    for name in adapter.names():
+        if not name.endswith(".rels") or name == _rels_path(part):
+            continue
+        source = name.replace("_rels/", "")[: -len(".rels")]
+        try:
+            rows = adapter.relationships(source)
+        except ET.ParseError:
+            return True
+        if any(target == part for target, _kind, _rid in rows):
+            return True
+    return False
+
+
+_SLICE_PIVOT_CACHE_TAG = re.compile(r"<([\w.-]+:)?pivotCache\b[^>]*?(?:/>|>.*?</(?:[\w.-]+:)?pivotCache\s*>)", re.S)
+_SLICE_PIVOT_CACHES_BLOCK = re.compile(r"<([\w.-]+:)?pivotCaches\b[^>]*>(.*?)</(?:[\w.-]+:)?pivotCaches\s*>", re.S)
+
+
+def _drop_pivot_cache_entry(workbook_xml: str, cache_id: int) -> str:
+    def keep_unused(match: re.Match[str]) -> str:
+        return "" if _xml_attr_value(match.group(0), "cacheId") == str(cache_id) else match.group(0)
+
+    xml = _SLICE_PIVOT_CACHE_TAG.sub(keep_unused, workbook_xml)
+
+    def drop_empty(match: re.Match[str]) -> str:
+        return "" if not match.group(2).strip() else match.group(0)
+
+    return _SLICE_PIVOT_CACHES_BLOCK.sub(drop_empty, xml)
+
+
+def drop_xlsx_pivot_parts(adapter: _Adapter, pivots: list[Any], remaining_cache_ids: set[int]) -> None:
+    """Drop XLSX pivot parts, their sheet relationships and unshared caches."""
+    workbook = adapter.workbook_part()
+    for pivot in pivots:
+        part = pivot._part
+        if part and pivot._sheet_part:
+            adapter.drop_rel_to(pivot._sheet_part, part)
+        if part:
+            adapter.drop_part(part)
+        cache_part = pivot._cache_part
+        if not cache_part or pivot.cache_id in remaining_cache_ids:
+            continue
+        data = adapter.get(workbook)
+        if data is not None:
+            adapter.set(workbook, _drop_pivot_cache_entry(data.decode("utf-8"), pivot.cache_id).encode("utf-8"))
+        adapter.drop_rel_to(workbook, cache_part)
+        if _referenced_elsewhere(adapter, cache_part):
+            continue
+        records_part = pivot._records_part
+        adapter.drop_part(cache_part)
+        if records_part and not _referenced_elsewhere(adapter, records_part):
+            adapter.drop_part(records_part)
+
+
+def rewrite_xlsb_pivot_cache_ids(data: bytes, remaining: list[tuple[int, str]]) -> bytes:
+    """Rebuild workbook.bin's pivot cache id list for the remaining caches."""
+    found = list(records(data))
+    begin = next((i for i, (record, _payload) in enumerate(found) if record.record_id == 0x180), None)
+    if begin is None:
+        return data
+    end = next(i for i in range(begin, len(found)) if found[i][0].record_id == 0x181)
+    start = found[begin][0].header_start
+    stop = found[end][0].data_end
+    if not remaining:
+        return data[:start] + data[stop:]
+    body = b"".join(
+        build_record(0x182, struct.pack("<I", cache_id) + wide_string(rel_id)) + build_record(0x183)
+        for cache_id, rel_id in sorted(remaining)
+    )
+    block = build_record(0x180) + body + build_record(0x181)
+    return data[:start] + block + data[stop:]
+
+
+def drop_xlsb_pivot_parts(adapter: _Adapter, pivots: list[Any], remaining_caches: dict[int, str]) -> None:
+    """Drop XLSB pivot parts, their sheet relationships and unshared caches."""
+    workbook = adapter.workbook_part()
+    for pivot in pivots:
+        part = pivot._part
+        if part and pivot._sheet_part:
+            adapter.drop_rel_to(pivot._sheet_part, part)
+        if part:
+            adapter.drop_part(part)
+        cache_part = pivot._cache_part
+        if not cache_part or pivot.cache_id in remaining_caches:
+            continue
+        adapter.drop_rel_to(workbook, cache_part)
+        if _referenced_elsewhere(adapter, cache_part):
+            continue
+        records_part = pivot._records_part
+        adapter.drop_part(cache_part)
+        if records_part and not _referenced_elsewhere(adapter, records_part):
+            adapter.drop_part(records_part)
