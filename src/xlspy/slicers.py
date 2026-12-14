@@ -215,6 +215,7 @@ class Timeline:
 
     @property
     def columns(self) -> int:
+        """Always 1: a timeline lays its levels out vertically, one column wide."""
         return 1
 
     @property
@@ -344,7 +345,7 @@ def pivot_slicer_cache_xml(slicer: PivotSlicer, pivot_name: str, tab_id: int, ca
     )
 
 
-def _date_text(value: _datetime.date) -> str:
+def _timeline_date_text(value: _datetime.date) -> str:
     return f"{value.isoformat()}T00:00:00"
 
 
@@ -358,7 +359,7 @@ def timeline_cache_xml(
         f'name="{_attr(timeline.cache_name)}" sourceName="{_attr(timeline.field)}">'
         f'<pivotTables><pivotTable tabId="{tab_id}" name="{_attr(pivot_name)}"/></pivotTables>'
         f'<state minimalRefreshVersion="6" lastRefreshVersion="6" pivotCacheId="{cache_id}" filterType="unknown">'
-        f'<bounds startDate="{_date_text(start)}" endDate="{_date_text(end)}"/></state>'
+        f'<bounds startDate="{_timeline_date_text(start)}" endDate="{_timeline_date_text(end)}"/></state>'
         "</timelineCacheDefinition>"
     )
 
@@ -370,7 +371,7 @@ def timeline_part_xml(timeline: Timeline, scroll: _datetime.date) -> str:
         f'<timelines xmlns="{X15}">'
         f'<timeline name="{_attr(timeline.display_name)}" cache="{_attr(timeline.cache_name)}" '
         f'caption="{_attr(timeline.display_caption)}" level="2" selectionLevel="2" '
-        f'scrollPosition="{_date_text(scroll)}"/>'
+        f'scrollPosition="{_timeline_date_text(scroll)}"/>'
         "</timelines>"
     )
 
