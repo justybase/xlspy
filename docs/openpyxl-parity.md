@@ -258,10 +258,13 @@ Usability gap fixes, each covered by `tests/test_openpyxl_model_parity.py`:
 - `XlsbWriter` writes threaded comments for new workbooks, and loaded XLSB
   pivots are read into `ws.pivots` (edits refused at save, parts preserved).
   Both halves have since landed: XLSB pivot edits and removals save through
-  the binary definitions, while field additions/removals stay XLSX-only.
+  the binary definitions, and field additions/removals on compact layouts
+  regenerate the binary field sections (1.2.0).
 - XLSX pivot caches declare date fields properly (`containsDate` and the
   date range), so pivots over dates open in Excel — this is what timelines
-  over a date field build on. XLSB pivot caches accept pure date fields too.
+  over a date field build on. XLSB pivot caches accept booleans, NaN/inf,
+  mixed-type fields and datetimes with a time of day too (1.2.0), and
+  removing a pivot or a sheet removes its slicers and timelines with it.
 
 **Pivot completion — 1.0**
 - Value fields can be added and removed on compact-layout loaded pivots (the

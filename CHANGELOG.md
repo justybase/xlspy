@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-14
+
+### Added
+
+- Loaded XLSB pivot tables accept adding and removing value fields on the
+  compact layouts, as in XLSX: the binary definition's location and
+  field/item sections are regenerated from a fresh render at save (the view,
+  style and extension records keep their bytes) and the report is
+  re-rendered. A layout edit that cannot be rendered exactly is refused
+  before anything is written, in both formats.
+- Removing a pivot now removes the slicers and timelines driven by it (their
+  parts, caches, drawing anchors, defined names and workbook entries), and
+  removing a sheet — in a loaded workbook or through `XlsxUpdater`/
+  `XlsbUpdater` — removes its pivots, table slicers and timelines the same
+  way. Caches another slicer, timeline or pivot still uses are kept, and a
+  slicer cache shared with a surviving pivot loses only the removed
+  pivot's entry. Removing the sheet a pivot on another sheet reads from is
+  still refused.
+
+### Changed
+
+- XLSB pivot caches accept boolean fields (`BrtPCDIBoolean`), NaN and
+  infinity (stored as `#NUM!` error items, as Excel stores them), mixed-type
+  fields and datetimes with a time of day (`BrtPCDIDatetime`), with the
+  `BrtBeginPCDFAtbl` type flags Excel writes for each combination; the same
+  records decode back when a workbook is loaded. XLSX cache definitions are
+  unchanged.
+
 ## [1.1.0] - 2026-12-14
 
 ### Added

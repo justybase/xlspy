@@ -490,8 +490,8 @@ report.
 | Sparklines (`SparklineGroup`) | Yes | Yes |
 | Table slicers (`Slicer`) | Yes | Yes |
 | Headings, zero values, right-to-left (`show_row_col_headers`, `show_zero_values`, `right_to_left`) | Yes | Yes |
-| Pivot tables (`PivotTable`, compact layout) | Yes | Yes (dates supported; booleans, NaN and datetimes with a time of day are refused in the fields) |
-| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Yes (aggregation, caption, format, name, style; remove — no field additions) |
+| Pivot tables (`PivotTable`, compact layout) | Yes | Yes (booleans, NaN, mixed fields and datetimes with a time of day supported) |
+| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Yes (the same, including adding/removing value fields on compact layouts; remove) |
 | Pivot slicers, timelines (`PivotSlicer`, `Timeline`) | Yes | Yes |
 
 ## Pivot tables (XLSX and XLSB)
@@ -548,23 +548,24 @@ written with `write_sheet` (an empty list is enough).
   same sheet as its data keeps the widths the sheet was given. `PivotTable(..., autofit_columns=True)`
   turns it on, as Excel does for new pivots. The option is written for XLSX and XLSB alike.
 - **XLSB:** the same pivots as binary parts (the records were mapped from files
-  Excel saved). Date fields are supported; booleans, NaN and datetimes with a
-  time of day are refused with a `ValueError` naming the field (XLSX takes those).
+  Excel saved), including boolean and mixed-type fields, NaN/inf (stored as
+  `#NUM!` error items, as Excel stores them) and datetimes with a time of day.
 - **Not included:** layouts beyond the compact form for new pivots.
-  Removing a loaded sheet that holds a pivot table is refused in the
-  updaters; in a workbook loaded with `load_workbook()` the pivot goes with
-  its sheet (see the workbook model guide).
+  Removing a sheet that holds a pivot table removes the pivot with it, in
+  the updaters as well as in a workbook loaded with `load_workbook()`
+  (see the workbook model guide).
 
 ### Editing a loaded pivot table
 
-`load_workbook()` reads an XLSX workbook's pivots into `ws.pivots` as
-`LoadedPivotTable` objects. Each value field is a `LoadedPivotField`
+`load_workbook()` reads a workbook's pivots (XLSX and XLSB alike) into
+`ws.pivots` as `LoadedPivotTable` objects. Each value field is a `LoadedPivotField`
 (`field`, `function`, `name`, `number_format`); changing a function, caption
 or number format — or replacing the entry with a `PivotValue` — plus the
 pivot's `name`, `style` and `autofit_columns` are saved by rewriting the
 pivot definition, and the report's value cells are recomputed from the source
 table for the compact layouts above. Removing the object from `ws.pivots`
-deletes the pivot, its cache and its report cells at save:
+deletes the pivot, its cache, its report cells and any slicers or timelines
+driven by it at save:
 
 ```python
 workbook = load_workbook("report.xlsx")

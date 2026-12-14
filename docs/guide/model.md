@@ -222,12 +222,16 @@ and the report re-rendered); on wider layouts it raises
 `'show values as'` calculations and unsupported aggregations, before anything
 is written. Removing
 a sheet that holds a pivot takes the pivot with it; removing the sheet a
-pivot on another sheet reads from is refused. In XLSB the same edits are
-saved by patching the binary pivot definition and refreshing its report
-cells; adding or removing value fields there still raises
-`UnsupportedFeatureError`. The
-sheet's pivot slicers and timelines are read into `ws.pivot_slicers` and
-`ws.timelines` in both formats and kept when the workbook is saved.
+pivot on another sheet reads from is refused. In XLSB the same edits —
+including adding or removing value fields on the compact layouts — are saved
+by patching the binary pivot definition (regenerating its location and
+field sections when the value fields change) and refreshing its report
+cells. The sheet's pivot slicers and timelines are read into
+`ws.pivot_slicers` and `ws.timelines` in both formats and kept when the
+workbook is saved untouched. Removing a pivot removes its slicers and
+timelines with it (their caches too, unless another pivot still uses one),
+and removing its sheet takes its pivots, table slicers and timelines the
+same way.
 
 Where a loaded XLSB refuses an edit, `XlsbUpdater` may support it, or the
 workbook can be built with `Workbook()` and saved as `.xlsb`.
