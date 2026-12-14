@@ -252,6 +252,61 @@ def test_excel_reads_an_edited_pivot_without_a_refresh(tmp_path, excel):
     assert by_label["Grand Total"] == pytest.approx(9100 / 8)
 
 
+def _fixture_copy(tmp_path, name):
+    import pathlib
+
+    source = pathlib.Path(__file__).parent / "data" / "pivot_fixtures" / name
+    target = tmp_path / name
+    target.write_bytes(source.read_bytes())
+    return target
+
+
+def test_excel_reads_an_edited_multi_field_pivot(tmp_path, excel):
+    path = _fixture_copy(tmp_path, "multi.xlsx")
+    book = load_workbook(path)
+    try:
+        pivot = book["Data"].pivots[0]
+        assert pivot.row_fields == ("Region", "Product")
+        pivot.data_fields[0].function = "average"
+        book.save(path)
+    finally:
+        book.close()
+
+    workbook = _open(excel, path)
+    try:
+        pivot_table = _retry(lambda: workbook.Worksheets("Data").PivotTables(1))
+        assert pivot_table.DataFields(1).Function == -4106  # xlAverage
+        grid = _retry(lambda: pivot_table.TableRange2.Value2)
+        flat = [value for row in grid for value in row if isinstance(value, (int, float))]
+        # North subtotal Q1 averages its two rows; the grand total averages all five.
+        assert 75.0 in flat
+        assert 114.0 in flat
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
+def test_excel_reads_a_pivot_with_an_added_value_field(tmp_path, excel):
+    path = tmp_path / "added.xlsx"
+    _write(path, {"rows": "Region", "columns": "Quarter", "values": "Sales"}, XlsxWriter)
+    book = load_workbook(path)
+    try:
+        from xlspy import LoadedPivotField
+
+        book["Data"].pivots[0].data_fields.append(LoadedPivotField("Units", "sum"))
+        book.save(path)
+    finally:
+        book.close()
+
+    workbook = _open(excel, path)
+    try:
+        pivot_table = _retry(lambda: workbook.Worksheets("Data").PivotTables(1))
+        assert pivot_table.DataFields(2).Name == "Sum of Units"
+        grid = _retry(lambda: pivot_table.TableRange2.Value2)
+        assert grid[-1][-1] == pytest.approx(370)  # grand total of Units
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
 def test_xlspy_edits_the_pivot_excel_wrote_and_excel_reads_it_back(tmp_path, excel):
     path = tmp_path / "excel.xlsx"
     book = excel.Workbooks.Add()

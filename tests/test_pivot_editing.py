@@ -184,7 +184,7 @@ def test_editing_number_format(tmp_path):
         workbook.close()
 
 
-def test_adding_a_value_field_is_refused(tmp_path):
+def test_adding_a_value_field_rerenders(tmp_path):
     path = make_pivot_book(tmp_path / "book.xlsx")
     workbook = load_workbook(path)
     try:
@@ -192,6 +192,48 @@ def test_adding_a_value_field_is_refused(tmp_path):
         from xlspy import LoadedPivotField
 
         pivot.data_fields.append(LoadedPivotField("Units", "sum"))
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        fields = [(d.field, d.function) for d in workbook["Data"].pivots[0].data_fields]
+        assert fields == [("Sales", "sum"), ("Units", "sum")]
+        assert workbook["Data"].pivots[0].location == "A7:G12"
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[9] == ["North", 100.0, 2.0, 150.0, 1.0, 250.0, 3.0]
+
+
+def test_removing_a_value_field_rerenders(tmp_path):
+    path = make_pivot_book(tmp_path / "book.xlsx", values=[PivotValue("Sales", "sum"), PivotValue("Units", "sum")])
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert len(pivot.data_fields) == 2
+        pivot.data_fields.pop(1)
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        assert [(d.field, d.function) for d in workbook["Data"].pivots[0].data_fields] == [("Sales", "sum")]
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[8][1] == 100.0
+
+
+def test_changing_field_count_on_a_wide_pivot_is_refused(tmp_path):
+    path = tmp_path / "multi.xlsx"
+    path.write_bytes(_fixture("multi.xlsx").read_bytes())
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields.pop(0)
         with pytest.raises(UnsupportedFeatureError, match="value fields"):
             workbook.save(path)
     finally:

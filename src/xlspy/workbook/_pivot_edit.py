@@ -36,6 +36,7 @@ from ..pivots import (
     _Metric,
     _key,
     normalize_pivots,
+    pivot_table_xml,
 )
 from ..refs import column_label, parse_cell_range
 from ..styles import ExcelTable
@@ -115,13 +116,14 @@ def check_pivot_edits(workbook: Any) -> None:
             if not isinstance(pivot.autofit_columns, bool):
                 raise TypeError("pivot autofit_columns must be a bool")
             saved_fields = pivot._saved_signature[4] if pivot._saved_signature else ()
-            if len(pivot.data_fields) != len(saved_fields):
+            if len(pivot.data_fields) != len(saved_fields) and not _feeder_eligible(pivot):
                 raise UnsupportedFeatureError(
-                    f"pivot {pivot.name!r}: adding or removing value fields of a loaded pivot is not supported yet"
+                    f"pivot {pivot.name!r}: adding or removing value fields needs a compact "
+                    "layout (one row field, at most one column field, no hidden items)"
                 )
             if not pivot.data_fields:
                 raise ValueError(f"pivot {pivot.name!r} needs at least one value field")
-            for entry, _saved in zip(pivot.data_fields, saved_fields, strict=True):
+            for entry, _saved in zip(pivot.data_fields, saved_fields, strict=False):
                 function = str(getattr(entry, "function", "")).casefold()
                 if function not in SUPPORTED_PIVOT_FUNCTIONS:
                     raise ValueError(
@@ -182,6 +184,8 @@ def _patch_definition(
     def patch_data_field(match: re.Match[str]) -> str:
         index = patch_data_field.index  # type: ignore[attr-defined]
         patch_data_field.index = index + 1  # type: ignore[attr-defined]
+        if index >= len(entries):
+            return match.group(0)
         entry = entries[index]
         tag = match.group(0)
         tag = _pivot_set_attr(tag, "fld", str(_field_index(pivot, entry.field)))
@@ -316,6 +320,19 @@ def _norm_key(value: Any) -> tuple[Any, ...]:
     return ("str", str(key).casefold())
 
 
+def _shared_index_at(pivot: Any, field: int, position: int) -> int:
+    """Shared-item index for a grid item position.
+
+    ``rowItems``/``colItems`` index into the pivot field's item list (the
+    display order), whose entries in turn name shared cache items; without an
+    item list the position is the shared index itself.
+    """
+    entries = pivot._field_items.get(field, ())
+    if 0 <= position < len(entries):
+        return int(entries[position][0])
+    return position
+
+
 def _expand_grid_items(items: tuple) -> list[tuple[tuple[int, ...], str | None, int]]:
     """``rowItems``/``colItems`` with repeats resolved: ``(xs, t, data index)`` per entry.
 
@@ -411,6 +428,7 @@ def _surgical_groups(
 
 
 def _grid_shape_covers(
+    pivot: Any,
     groups: dict[tuple[Any, ...], list[_Metric]],
     row_axes: list[int],
     col_axes: list[int],
@@ -427,8 +445,9 @@ def _grid_shape_covers(
                 continue
             seen = represented.setdefault(field, set())
             for xs, kind, _data in entries:
-                if kind is None and position < len(xs) and 0 <= xs[position] < len(shared.get(field, ())):
-                    seen.add(_norm_key(shared[field][xs[position]]))
+                shared_index = _shared_index_at(pivot, field, xs[position]) if position < len(xs) else -1
+                if kind is None and 0 <= shared_index < len(shared.get(field, ())):
+                    seen.add(_norm_key(shared[field][shared_index]))
     return all(
         key[position] in represented[field]
         for key in groups
@@ -475,7 +494,7 @@ def _surgical_rerender(sheet: Any, pivot: Any, source_sheet: Any, excel_table: A
     col_entries = _expand_grid_items(pivot._col_items)
     # New source values the stored grid never heard of change the report's
     # shape: leave those to the feeder (compact layouts) or to Excel.
-    if not _grid_shape_covers(groups, row_axes, col_axes, row_entries, col_entries, shared, group_fields):
+    if not _grid_shape_covers(pivot, groups, row_axes, col_axes, row_entries, col_entries, shared, group_fields):
         return None
     updates: dict[str, Any] = {}
     for row_offset, (row_xs, _row_kind, row_data) in enumerate(row_entries):
@@ -489,9 +508,10 @@ def _surgical_rerender(sheet: Any, pivot: Any, source_sheet: Any, excel_table: A
                     if field < 0 or position >= len(xs):
                         continue
                     values = shared.get(field, ())
-                    if not 0 <= xs[position] < len(values):
+                    shared_index = _shared_index_at(pivot, field, xs[position])
+                    if not 0 <= shared_index < len(values):
                         return None
-                    want[field] = _norm_key(values[xs[position]])
+                    want[field] = _norm_key(values[shared_index])
             matched = [
                 metrics
                 for key, metrics in groups.items()
@@ -541,7 +561,7 @@ def _feeder_eligible(pivot: Any) -> bool:
     )
 
 
-def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tuple[str, int, int] | None] | None:
+def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tuple[str, int, int] | None, Any] | None:
     """Recompute an edited pivot's report cells from its source table in the model.
 
     Returns ``(cell updates, location patch)`` — the location patch only when
@@ -560,7 +580,7 @@ def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tu
     if len(pivot.data_fields) == saved_count:
         surgical = _surgical_rerender(sheet, pivot, source_sheet, excel_table)
         if surgical is not None:
-            return surgical, None
+            return surgical, None, None
     if not _feeder_eligible(pivot):
         return None
     try:
@@ -624,7 +644,7 @@ def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tu
                 updates[f"{column_label(column)}{row + 1}"] = value
             elif isinstance(value, str) and value in captions:
                 updates[f"{column_label(column)}{row + 1}"] = value
-        return updates, None
+        return updates, None, render
     updates = {f"{column_label(column)}{row + 1}": value for (row, column), value in cells.items()}
     old_c1, old_r1, old_c2, old_r2 = parse_cell_range(pivot.location)
     for row in range(old_r1, old_r2 + 1):
@@ -633,7 +653,7 @@ def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tu
     # Cells the new report writes keep their values over the clearing Nones.
     for (row, column), value in cells.items():
         updates[f"{column_label(column)}{row + 1}"] = value
-    return updates, (render.ref, render.first_header_row, render.first_data_row)
+    return updates, (render.ref, render.first_header_row, render.first_data_row), render
 
 
 def _ranges_overlap(left: str, right: str) -> bool:
@@ -678,19 +698,61 @@ def _fmt_ids_for(workbook: Any, pivot: Any) -> list[int | None]:
     return ids
 
 
+def _section_span(xml: str, tag: str) -> re.Match[str] | None:
+    return re.search(rf"<([\w.-]+:)?{tag}\b[^>]*?(?:/>|>.*?</(?:[\w.-]+:)?{tag}\s*>)", xml, re.S)
+
+
+def _regenerate_sections(xml: str, render: Any, fmt_ids: list[int | None]) -> str:
+    """Replace the layout sections of a pivot definition with freshly rendered ones.
+
+    Used when value fields were added or removed: the root attributes, style
+    element and extensions of the file's own definition stay untouched, only
+    the field/item sections follow the new layout (as the writer emits them).
+    """
+    generated = pivot_table_xml(render, fmt_ids)
+    for tag in (
+        "location",
+        "pivotFields",
+        "rowFields",
+        "rowItems",
+        "colFields",
+        "colItems",
+        "pageFields",
+        "dataFields",
+    ):
+        gen = _section_span(generated, tag)
+        orig = _section_span(xml, tag)
+        if gen is None:
+            if orig is not None:
+                xml = xml[: orig.start()] + xml[orig.end() :]
+            continue
+        if orig is not None:
+            xml = xml[: orig.start()] + gen.group(0) + xml[orig.end() :]
+        else:
+            anchor = _section_span(xml, "pivotTableStyleInfo") or _section_span(xml, "extLst")
+            insert_at = anchor.start() if anchor else xml.rfind("</")
+            xml = xml[:insert_at] + gen.group(0) + xml[insert_at:]
+    return xml
+
+
 def _patch_edited_pivots(
     package: _Package,
     workbook: Any,
     edits: list[tuple[Any, Any]],
-    rerenders: dict[int, tuple[dict[str, Any], tuple[str, int, int] | None]],
+    rerenders: dict[int, tuple[dict[str, Any], tuple[str, int, int] | None, Any]],
 ) -> None:
     for _sheet, pivot in edits:
         data = package.get(pivot._part)
         if data is None:
             continue
-        location = rerenders.get(id(pivot), (None, None))[1]
+        rendered = rerenders.get(id(pivot))
+        location = rendered[1] if rendered else None
         fmt_ids = _fmt_ids_for(workbook, pivot)
-        package.set(pivot._part, _patch_definition(data.decode("utf-8"), pivot, location, fmt_ids).encode("utf-8"))
+        xml = data.decode("utf-8")
+        saved_count = len(pivot._saved_signature[4]) if pivot._saved_signature else len(pivot.data_fields)
+        if rendered is not None and rendered[2] is not None and len(pivot.data_fields) != saved_count:
+            xml = _regenerate_sections(xml, rendered[2], fmt_ids)
+        package.set(pivot._part, _patch_definition(xml, pivot, location, fmt_ids).encode("utf-8"))
         if location is not None:
             pivot.location = location[0]
         if pivot._cache_part:
@@ -713,7 +775,7 @@ def save_pivot_edits(workbook: Any, updater: Any) -> None:
     ]
     if not removals and not edits:
         return
-    rerenders: dict[int, tuple[dict[str, Any], tuple[str, int, int] | None]] = {}
+    rerenders: dict[int, tuple[dict[str, Any], tuple[str, int, int] | None, Any]] = {}
     for sheet, pivot in edits:
         rendered = _rerender(workbook, sheet, pivot)
         if rendered is not None:
