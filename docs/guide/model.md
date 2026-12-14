@@ -222,9 +222,10 @@ and the report re-rendered); on wider layouts it raises
 `'show values as'` calculations and unsupported aggregations, before anything
 is written. Removing
 a sheet that holds a pivot takes the pivot with it; removing the sheet a
-pivot on another sheet reads from is refused. In XLSB the pivot is read into
-`ws.pivots` the same way, but editing or removing it cannot be saved yet and
-raises `UnsupportedFeatureError`; untouched, its parts keep their bytes. The
+pivot on another sheet reads from is refused. In XLSB the same edits are
+saved by patching the binary pivot definition and refreshing its report
+cells; adding or removing value fields there still raises
+`UnsupportedFeatureError`. The
 sheet's pivot slicers and timelines are read into `ws.pivot_slicers` and
 `ws.timelines` in both formats and kept when the workbook is saved.
 

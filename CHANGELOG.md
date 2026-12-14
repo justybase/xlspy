@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-14
+
+### Added
+
+- Loaded XLSB pivot tables are editable: changing a value field's
+  aggregation, caption or number format (or replacing it with a
+  `PivotValue`), the pivot's name, style or autofit setting rewrites the
+  binary pivot definition at save and refreshes its report cells from the
+  stored row/column items, as in XLSX. Removing a pivot from `ws.pivots`
+  deletes its part, its cache (unless shared) and its report cells.
+  Adding or removing value fields in XLSB remains refused.
+- `Timeline` may sit on any date column of the pivot's source table, in the
+  layout or not, and `PivotSlicer`/`Timeline` may reference a pivot by its
+  generated `PivotTable{n}` name, not only an explicit `name=`.
+
+### Changed
+
+- XLSB pivot caches accept pure date fields (date shared items), so pivots
+  over dates — the kind timelines need — can be written to XLSB too;
+  booleans, NaN, mixed fields and datetimes with a time of day are still
+  refused there.
+
 ## [1.0.0] - 2026-12-14
 
 ### Added

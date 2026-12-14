@@ -249,13 +249,16 @@ Usability gap fixes, each covered by `tests/test_openpyxl_model_parity.py`:
   aggregation, caption and number format, pivot name, style and autofit are
   editable, removing a pivot deletes its parts and report cells, and removing
   its sheet takes it along. Compact-layout reports are recomputed at save.
-  Calculated/grouped fields and field additions/removals are refused.
+  Calculated/grouped fields are refused (field additions/removals followed
+  in 1.0 on compact layouts).
 - Threaded comments are edited in XLSB too (`XlsxUpdater`/`XlsbUpdater`), not only read;
-  `XlsbWriter` still refuses new conversations.
+  `XlsbWriter` writes new conversations since the format-symmetry release.
 
 **Format symmetry — next release**
 - `XlsbWriter` writes threaded comments for new workbooks, and loaded XLSB
   pivots are read into `ws.pivots` (edits refused at save, parts preserved).
+  Both halves have since landed: XLSB pivot edits and removals save through
+  the binary definitions, while field additions/removals stay XLSX-only.
 - XLSX pivot caches declare date fields properly (`containsDate` and the
   date range), so pivots over dates open in Excel — this is what timelines
   over a date field build on. XLSB pivot caches accept pure date fields too.

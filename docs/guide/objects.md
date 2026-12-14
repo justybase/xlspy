@@ -491,7 +491,7 @@ report.
 | Table slicers (`Slicer`) | Yes | Yes |
 | Headings, zero values, right-to-left (`show_row_col_headers`, `show_zero_values`, `right_to_left`) | Yes | Yes |
 | Pivot tables (`PivotTable`, compact layout) | Yes | Yes (dates supported; booleans, NaN and datetimes with a time of day are refused in the fields) |
-| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Read into the model; edits refused at save |
+| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Yes (aggregation, caption, format, name, style; remove — no field additions) |
 | Pivot slicers, timelines (`PivotSlicer`, `Timeline`) | Yes | Yes |
 
 ## Pivot tables (XLSX and XLSB)
@@ -550,11 +550,10 @@ written with `write_sheet` (an empty list is enough).
 - **XLSB:** the same pivots as binary parts (the records were mapped from files
   Excel saved). Date fields are supported; booleans, NaN and datetimes with a
   time of day are refused with a `ValueError` naming the field (XLSX takes those).
-- **Not included:** layouts beyond the compact form, and editing pivot tables
-  in a loaded XLSB workbook (their parts are preserved). Removing a loaded
-  sheet that holds a pivot table is refused in the updaters; in a workbook
-  loaded with `load_workbook()` the pivot goes with its sheet (see the
-  workbook model guide).
+- **Not included:** layouts beyond the compact form for new pivots.
+  Removing a loaded sheet that holds a pivot table is refused in the
+  updaters; in a workbook loaded with `load_workbook()` the pivot goes with
+  its sheet (see the workbook model guide).
 
 ### Editing a loaded pivot table
 
