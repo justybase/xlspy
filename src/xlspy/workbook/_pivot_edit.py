@@ -15,7 +15,9 @@ any part changes.
 
 from __future__ import annotations
 
+import datetime
 import re
+from decimal import Decimal
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -23,12 +25,16 @@ from .._metadata import PKG_REL, element_bytes as _bytes
 from .._package_handle import PackageHandle
 from ..exceptions import UnsupportedFeatureError
 from ..pivots import (
+    _BLANK,
     _NAME_RE,
     _SUBTOTALS,
     SUPPORTED_PIVOT_FUNCTIONS,
+    LoadedPivotField,
     PivotFeeder,
     PivotTable,
     PivotValue,
+    _Metric,
+    _key,
     normalize_pivots,
 )
 from ..refs import column_label, parse_cell_range
@@ -295,6 +301,246 @@ def _source_table(workbook: Any, pivot: Any) -> tuple[Any, ExcelTable] | None:
     return None
 
 
+def _norm_key(value: Any) -> tuple[Any, ...]:
+    key = _key(value)
+    if key is _BLANK:
+        return ("blank",)
+    if isinstance(key, bool):
+        return ("bool", key)
+    if isinstance(key, (int, float, Decimal)):
+        return ("num", key)
+    if isinstance(key, datetime.datetime):
+        return ("date", key.date().isoformat() if key.time() == datetime.time.min else key.isoformat())
+    if isinstance(key, datetime.date):
+        return ("date", key.isoformat())
+    return ("str", str(key).casefold())
+
+
+def _expand_grid_items(items: tuple) -> list[tuple[tuple[int, ...], str | None, int]]:
+    """``rowItems``/``colItems`` with repeats resolved: ``(xs, t, data index)`` per entry.
+
+    A normal item inherits its first ``r`` indexes from the previous entry; a
+    ``default`` item is a subtotal over its prefix; a ``grand`` item totals over
+    everything on its axis.
+    """
+    entries: list[tuple[tuple[int, ...], str | None, int]] = []
+    previous: tuple[int, ...] = ()
+    for xs, kind, data_index, repeat in items:
+        if kind == "grand":
+            full: tuple[int, ...] = ()
+        elif kind == "default":
+            full = xs
+        else:
+            full = previous[:repeat] + xs
+        entries.append((full, kind, data_index))
+        if kind != "grand":
+            previous = full
+    return entries
+
+
+def _merge_metrics(metrics: list[_Metric]) -> _Metric:
+    merged = _Metric()
+    for metric in metrics:
+        merged.records += metric.records
+        merged.count += metric.count
+        merged.count_num += metric.count_num
+        merged.total += metric.total
+        if metric.minimum is not None:
+            merged.minimum = metric.minimum if merged.minimum is None else min(merged.minimum, metric.minimum)
+        if metric.maximum is not None:
+            merged.maximum = metric.maximum if merged.maximum is None else max(merged.maximum, metric.maximum)
+    return merged
+
+
+def _source_value(source_sheet: Any, row_index: int, column: int) -> Any:
+    cell = source_sheet._existing_cell(row_index + 1, column + 1)
+    return cell.value if cell is not None else None
+
+
+def _surgical_selections(
+    pivot: Any, shared: dict[int, tuple[Any, ...]], group_fields: list[int]
+) -> tuple[dict[int, set[tuple[Any, ...]]], dict[int, set[tuple[Any, ...]]]]:
+    """Page-field selections and hidden axis items, as normalized value sets."""
+    page_selected: dict[int, set[tuple[Any, ...]]] = {}
+    for field in pivot._page_field_indexes:
+        if field < 0 or field not in shared:
+            continue
+        entries = pivot._field_items.get(field)
+        if entries:
+            page_selected[field] = {
+                _norm_key(shared[field][i]) for i, is_hidden in entries if not is_hidden and i < len(shared[field])
+            }
+    hidden_norms: dict[int, set[tuple[Any, ...]]] = {}
+    for field in group_fields:
+        hidden_indexes = {i for i, is_hidden in pivot._field_items.get(field, ()) if is_hidden}
+        if hidden_indexes:
+            hidden_norms[field] = {
+                _norm_key(shared[field][i]) for i in hidden_indexes if i < len(shared.get(field, ()))
+            }
+    return page_selected, hidden_norms
+
+
+def _surgical_groups(
+    pivot: Any,
+    source_sheet: Any,
+    excel_table: Any,
+    group_fields: list[int],
+    data_indexes: list[int],
+    page_selected: dict[int, set[tuple[Any, ...]]],
+    hidden_norms: dict[int, set[tuple[Any, ...]]],
+) -> dict[tuple[Any, ...], list[_Metric]]:
+    """Source rows grouped by their axis values, page-filtered, with per-field metrics."""
+    table_c1, table_r1, _table_c2, table_r2 = parse_cell_range(excel_table.ref)
+    groups: dict[tuple[Any, ...], list[_Metric]] = {}
+    for row_index in range(table_r1 + 1, table_r2 + 1 - (1 if excel_table.totals_row else 0)):
+        if any(
+            _norm_key(_source_value(source_sheet, row_index, table_c1 + field)) not in selected
+            for field, selected in page_selected.items()
+        ):
+            continue
+        if any(
+            _norm_key(_source_value(source_sheet, row_index, table_c1 + field)) in hidden
+            for field, hidden in hidden_norms.items()
+        ):
+            continue
+        key = tuple(_norm_key(_source_value(source_sheet, row_index, table_c1 + field)) for field in group_fields)
+        metrics = groups.setdefault(key, [_Metric() for _ in pivot.data_fields])
+        for position, fld in enumerate(data_indexes):
+            metrics[position].add(_source_value(source_sheet, row_index, table_c1 + fld))
+    return groups
+
+
+def _grid_shape_covers(
+    groups: dict[tuple[Any, ...], list[_Metric]],
+    row_axes: list[int],
+    col_axes: list[int],
+    row_entries: list[tuple[tuple[int, ...], str | None, int]],
+    col_entries: list[tuple[tuple[int, ...], str | None, int]],
+    shared: dict[int, tuple[Any, ...]],
+    group_fields: list[int],
+) -> bool:
+    """Whether every grouped source value already has a row/column in the stored grid."""
+    represented: dict[int, set[tuple[Any, ...]]] = {}
+    for axes, entries in ((row_axes, row_entries), (col_axes, col_entries)):
+        for position, field in enumerate(axes):
+            if field < 0:
+                continue
+            seen = represented.setdefault(field, set())
+            for xs, kind, _data in entries:
+                if kind is None and position < len(xs) and 0 <= xs[position] < len(shared.get(field, ())):
+                    seen.add(_norm_key(shared[field][xs[position]]))
+    return all(
+        key[position] in represented[field]
+        for key in groups
+        for position, field in enumerate(group_fields)
+        if field in represented
+    )
+
+
+def _surgical_rerender(sheet: Any, pivot: Any, source_sheet: Any, excel_table: Any) -> dict[str, Any] | None:
+    """Recompute an edited pivot's data cells from its stored row/column items.
+
+    The rendered grid itself is the layout: each row/column item names the
+    shared cache items it groups by (prefixes for subtotal rows, empty for
+    grand totals), so any layout Excel produced can be refreshed without
+    re-rendering labels. Returns cell updates, or None when the stored grid
+    cannot be mapped (no items, shape mismatch, unknown source columns).
+    """
+    if not pivot._row_items or not pivot._col_items:
+        return None
+    try:
+        loc_c1, loc_r1, loc_c2, loc_r2 = parse_cell_range(pivot.location)
+    except (ValueError, TypeError):
+        return None
+    if loc_r2 - loc_r1 + 1 - pivot._loc_first_data_row != len(pivot._row_items):
+        return None
+    if loc_c2 - loc_c1 + 1 - pivot._loc_first_data_col != len(pivot._col_items):
+        return None
+    merged = getattr(sheet, "_merged_cells", None)
+    if merged is not None and any(_ranges_overlap(str(rng), pivot.location) for rng in merged.ranges):
+        return None
+    row_axes = list(pivot._row_field_indexes)
+    col_axes = list(pivot._col_field_indexes)
+    if not row_axes and not col_axes:
+        return None
+    group_fields = [f for f in row_axes + col_axes if f >= 0]
+    field_positions = {field: position for position, field in enumerate(group_fields)}
+    data_indexes = [_field_index(pivot, str(entry.field)) for entry in pivot.data_fields]
+    shared: dict[int, tuple[Any, ...]] = pivot._shared_items
+    if any(index < 0 for index in data_indexes) or any(field not in shared for field in group_fields):
+        return None
+    page_selected, hidden_norms = _surgical_selections(pivot, shared, group_fields)
+    groups = _surgical_groups(pivot, source_sheet, excel_table, group_fields, data_indexes, page_selected, hidden_norms)
+    row_entries = _expand_grid_items(pivot._row_items)
+    col_entries = _expand_grid_items(pivot._col_items)
+    # New source values the stored grid never heard of change the report's
+    # shape: leave those to the feeder (compact layouts) or to Excel.
+    if not _grid_shape_covers(groups, row_axes, col_axes, row_entries, col_entries, shared, group_fields):
+        return None
+    updates: dict[str, Any] = {}
+    for row_offset, (row_xs, _row_kind, row_data) in enumerate(row_entries):
+        for col_offset, (col_xs, _col_kind, col_data) in enumerate(col_entries):
+            data_position = row_data if pivot._data_on_rows else col_data if pivot._data_on_cols else 0
+            if not 0 <= data_position < len(pivot.data_fields):
+                return None
+            want: dict[int, tuple[Any, ...]] = {}
+            for axes, xs in ((row_axes, row_xs), (col_axes, col_xs)):
+                for position, field in enumerate(axes):
+                    if field < 0 or position >= len(xs):
+                        continue
+                    values = shared.get(field, ())
+                    if not 0 <= xs[position] < len(values):
+                        return None
+                    want[field] = _norm_key(values[xs[position]])
+            matched = [
+                metrics
+                for key, metrics in groups.items()
+                if all(key[field_positions[field]] == norm for field, norm in want.items())
+            ]
+            function = str(pivot.data_fields[data_position].function).casefold()
+            value = _merge_metrics([m[data_position] for m in matched]).result(function) if matched else None
+            row = loc_r1 + pivot._loc_first_data_row + row_offset
+            column = loc_c1 + pivot._loc_first_data_col + col_offset
+            updates[f"{column_label(column)}{row + 1}"] = value
+    updates.update(_caption_updates(sheet, pivot, loc_c1, loc_r1, loc_c2, loc_r2))
+    return updates
+
+
+def _caption_updates(sheet: Any, pivot: Any, loc_c1: int, loc_r1: int, loc_c2: int, loc_r2: int) -> dict[str, Any]:
+    """Caption cells keep the file's labels: replace only the old captions."""
+    saved_fields = pivot._saved_signature[4] if pivot._saved_signature else ()
+    caption_map: dict[str, str] = {}
+    for entry, saved in zip(pivot.data_fields, saved_fields, strict=False):
+        old_caption = LoadedPivotField(saved[0], saved[1], saved[2]).caption
+        new_caption = str(entry.caption)
+        if old_caption != new_caption:
+            caption_map[old_caption] = new_caption
+            caption_map[f"Total: {old_caption}"] = f"Total: {new_caption}"
+    updates: dict[str, Any] = {}
+    for row in range(loc_r1, loc_r2 + 1):
+        for column in range(loc_c1, loc_c2 + 1):
+            cell = sheet._existing_cell(row + 1, column + 1)
+            if cell is not None and isinstance(cell.value, str) and cell.value in caption_map:
+                updates[f"{column_label(column)}{row + 1}"] = caption_map[cell.value]
+    return updates
+
+
+def _feeder_eligible(pivot: Any) -> bool:
+    """Whether the writer's feeder can re-render this pivot exactly.
+
+    The feeder aggregates every source row, so hidden items and page-field
+    selections (which it does not know) disqualify it, as do layouts beyond
+    one row field and one column field.
+    """
+    if pivot._has_hidden_items:
+        return False
+    if len(pivot.row_fields) != 1 or len(pivot.col_fields) > 1 or not pivot.data_fields:
+        return False
+    return not any(
+        is_hidden for field in pivot._page_field_indexes for _index, is_hidden in pivot._field_items.get(field, ())
+    )
+
+
 def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tuple[str, int, int] | None] | None:
     """Recompute an edited pivot's report cells from its source table in the model.
 
@@ -304,14 +550,19 @@ def _rerender(workbook: Any, sheet: Any, pivot: Any) -> tuple[dict[str, Any], tu
     items, an unresolvable source), in which case the definition edit stands
     alone and Excel rebuilds the report on its next pivot refresh.
     """
-    if not pivot.supports_edit or pivot._has_hidden_items or pivot._part is None:
-        return None
-    if len(pivot.row_fields) != 1 or len(pivot.col_fields) > 1 or not pivot.data_fields:
+    if not pivot.supports_edit or pivot._part is None:
         return None
     found = _source_table(workbook, pivot)
     if found is None:
         return None
     source_sheet, excel_table = found
+    saved_count = len(pivot._saved_signature[4]) if pivot._saved_signature else len(pivot.data_fields)
+    if len(pivot.data_fields) == saved_count:
+        surgical = _surgical_rerender(sheet, pivot, source_sheet, excel_table)
+        if surgical is not None:
+            return surgical, None
+    if not _feeder_eligible(pivot):
+        return None
     try:
         first_col, first_row, _last_col, _last_row = parse_cell_range(pivot.location)
         location_cell = f"{column_label(first_col)}{first_row + 1}"

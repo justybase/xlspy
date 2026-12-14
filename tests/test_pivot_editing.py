@@ -400,6 +400,73 @@ def test_noop_xlsb_save_keeps_pivot_parts(tmp_path):
     assert after == before
 
 
+FIXTURES = __file__.rsplit("tests", 1)[0] + "tests/data/pivot_fixtures"
+
+
+def _fixture(name):
+    import pathlib
+
+    return pathlib.Path(FIXTURES) / name
+
+
+def test_multi_field_pivot_rerenders_every_layout_row(tmp_path):
+    path = tmp_path / "multi.xlsx"
+    path.write_bytes(_fixture("multi.xlsx").read_bytes())
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.row_fields == ("Region", "Product")
+        assert [d.function for d in pivot.data_fields] == ["sum", "average"]
+        pivot.data_fields[0].function = "average"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    # North subtotal (Sales): Q1 averages North's two Q1 rows, overall 300/3.
+    assert rows[13][3] == 75.0 and rows[13][5] == 100.0
+    # Grand total (Sales) averages all five source rows.
+    assert rows[21][5] == 114.0
+    # The Units averages are untouched (North Coffee overall is (2+4)/2).
+    assert rows[10][5] == 3.0
+
+
+def test_hidden_items_are_excluded_from_totals(tmp_path):
+    path = tmp_path / "hidden.xlsx"
+    path.write_bytes(_fixture("hidden.xlsx").read_bytes())
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot._has_hidden_items
+        pivot.data_fields[0].function = "average"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    # Only North survives the filter: Q1 = (100+50)/2, grand = 300/3.
+    assert rows[9][1] == 75.0
+    assert rows[10][1] == 75.0 and rows[10][3] == 100.0
+
+
+def test_page_field_pivot_definition_edit_saves_without_rerender(tmp_path):
+    path = tmp_path / "page.xlsx"
+    path.write_bytes(_fixture("page.xlsx").read_bytes())
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.page_fields == ("Product",)
+        pivot.data_fields[0].function = "average"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        assert workbook["Data"].pivots[0].data_fields[0].function == "average"
+    finally:
+        workbook.close()
+
+
 def test_unsupported_pivot_is_preserved_and_edit_refused(tmp_path):
     # A pivot whose cache field carries a formula (calculated field) loads
     # read-only: an edit attempt is refused, a plain save keeps every part.

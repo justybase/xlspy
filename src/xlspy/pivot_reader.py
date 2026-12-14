@@ -9,6 +9,7 @@ file opens with ``refreshOnLoad``.
 
 from __future__ import annotations
 
+import datetime
 from typing import Any
 
 from ._metadata import local_name as _local
@@ -83,28 +84,53 @@ def _int_or_none(raw: str | None) -> int | None:
         return None
 
 
+def _shared_value(node: Any) -> Any:
+    tag = _local(node.tag)
+    raw = node.get("v")
+    if tag == "m" or raw is None:
+        return None
+    if tag == "b":
+        return raw == "1"
+    if tag == "n":
+        try:
+            number = float(raw)
+        except ValueError:
+            return raw
+        return int(number) if number.is_integer() and abs(number) < 2**53 else number
+    if tag == "d":
+        try:
+            return datetime.datetime.fromisoformat(raw)
+        except ValueError:
+            return raw
+    return raw
+
+
 def _cache_details(
     package: Any, cache_part: str | None
-) -> tuple[list[str], str | None, str | None, str | None, str | None, list[str]]:
-    """Field names, source triple, records part and refusal reasons from a cache."""
+) -> tuple[list[str], str | None, str | None, str | None, str | None, list[str], dict[int, tuple[Any, ...]]]:
+    """Field names, source triple, records part, refusal reasons and shared items from a cache."""
     if not cache_part or not package.has(cache_part):
-        return [], None, None, None, None, []
+        return [], None, None, None, None, [], {}
     root = safe_fromstring(package.get(cache_part))
     reasons: list[str] = []
     field_names: list[str] = []
+    shared_items: dict[int, tuple[Any, ...]] = {}
     cache_fields = _child(root, "cacheFields")
     if cache_fields is not None:
-        for cache_field in _children(cache_fields, "cacheField"):
+        for field_index, cache_field in enumerate(_children(cache_fields, "cacheField")):
             field_names.append(cache_field.get("name") or "")
             if cache_field.get("formula"):
                 reasons.append("calculated cache fields are not editable")
             if _child(cache_field, "fieldGroup") is not None:
                 reasons.append("grouped cache fields are not editable")
+            shared = _child(cache_field, "sharedItems")
+            if shared is not None:
+                shared_items[field_index] = tuple(_shared_value(node) for node in shared)
     source = _child(root, "cacheSource")
     worksheet_source = _child(source, "worksheetSource") if source is not None else None
     records_part = _rel_target(package, cache_part, "pivotCacheRecords")
     if worksheet_source is None:
-        return field_names, None, None, None, records_part, reasons
+        return field_names, None, None, None, records_part, reasons, shared_items
     return (
         field_names,
         worksheet_source.get("name"),
@@ -112,6 +138,7 @@ def _cache_details(
         worksheet_source.get("ref"),
         records_part,
         reasons,
+        shared_items,
     )
 
 
@@ -128,19 +155,56 @@ def _axis(root: Any, field_names: list[str], container_name: str, item_name: str
     return tuple(names)
 
 
-def _pivot_field_flags(root: Any, reasons: list[str]) -> bool:
-    """Whether any pivot field hides items, collecting grouping refusals."""
+def _pivot_field_flags(root: Any, reasons: list[str]) -> tuple[bool, dict[int, tuple[tuple[int, bool], ...]]]:
+    """Whether any pivot field hides items, its visible items, and grouping refusals."""
     pivot_fields = _child(root, "pivotFields")
     if pivot_fields is None:
-        return False
+        return False, {}
     hidden = False
-    for pivot_field in _children(pivot_fields, "pivotField"):
+    field_items: dict[int, tuple[tuple[int, bool], ...]] = {}
+    for field_index, pivot_field in enumerate(_children(pivot_fields, "pivotField")):
         if _child(pivot_field, "fieldGroup") is not None:
             reasons.append("grouped pivot fields are not editable")
         items = _child(pivot_field, "items")
-        if items is not None and any(item.get("h") == "1" for item in _children(items, "item")):
-            hidden = True
-    return hidden
+        if items is None:
+            continue
+        entries = []
+        for item in _children(items, "item"):
+            if item.get("t") is not None:
+                continue
+            index = _int_or_none(item.get("x"))
+            if index is None:
+                continue
+            is_hidden = item.get("h") == "1"
+            hidden = hidden or is_hidden
+            entries.append((index, is_hidden))
+        if entries:
+            field_items[field_index] = tuple(entries)
+    return hidden, field_items
+
+
+def _axis_indexes(root: Any, container_name: str, item_name: str, attr: str) -> tuple[int, ...]:
+    container = _child(root, container_name)
+    if container is None:
+        return ()
+    indexes = []
+    for item in _children(container, item_name):
+        index = _int_or_none(item.get(attr))
+        if index is not None:
+            indexes.append(index)
+    return tuple(indexes)
+
+
+def _grid_items(root: Any, container_name: str) -> tuple[tuple[tuple[int, ...], str | None, int, int], ...]:
+    """``rowItems``/``colItems`` as ``(xs, t, data index, repeat)`` per entry."""
+    container = _child(root, container_name)
+    if container is None:
+        return ()
+    items = []
+    for entry in _children(container, "i"):
+        xs = tuple(_int_or_none(node.get("v")) or 0 for node in _children(entry, "x"))
+        items.append((xs, entry.get("t"), _int_or_none(entry.get("i")) or 0, _int_or_none(entry.get("r")) or 0))
+    return tuple(items)
 
 
 def _data_fields(
@@ -181,11 +245,16 @@ def read_pivot(package: Any, part: str, sheet_path: str, formats: dict[int, str]
     if _local(root.tag) != "pivotTableDefinition":
         return None
     cache_part = _rel_target(package, part, "pivotCacheDefinition")
-    field_names, source_name, source_sheet, source_ref, records_part, reasons = _cache_details(package, cache_part)
-    hidden = _pivot_field_flags(root, reasons)
+    field_names, source_name, source_sheet, source_ref, records_part, reasons, shared_items = _cache_details(
+        package, cache_part
+    )
+    hidden, field_items = _pivot_field_flags(root, reasons)
     data_fields = _data_fields(root, field_names, formats, reasons)
     location_node = _child(root, "location")
     style_node = _child(root, "pivotTableStyleInfo")
+    row_indexes = _axis_indexes(root, "rowFields", "field", "x")
+    col_indexes = _axis_indexes(root, "colFields", "field", "x")
+    page_indexes = _axis_indexes(root, "pageFields", "pageField", "fld")
     return LoadedPivotTable(
         name=root.get("name") or "",
         cache_id=_int_or_none(root.get("cacheId")) or 0,
@@ -207,6 +276,20 @@ def read_pivot(package: Any, part: str, sheet_path: str, formats: dict[int, str]
         _supports_edit=not reasons,
         _unsupported_reason="; ".join(dict.fromkeys(reasons)) or None,
         _has_hidden_items=hidden,
+        _row_field_indexes=row_indexes,
+        _col_field_indexes=col_indexes,
+        _page_field_indexes=page_indexes,
+        _data_on_rows=-2 in row_indexes,
+        _data_on_cols=-2 in col_indexes,
+        _loc_first_header_row=(_int_or_none(location_node.get("firstHeaderRow")) or 0)
+        if location_node is not None
+        else 0,
+        _loc_first_data_row=(_int_or_none(location_node.get("firstDataRow")) or 0) if location_node is not None else 0,
+        _loc_first_data_col=(_int_or_none(location_node.get("firstDataCol")) or 0) if location_node is not None else 0,
+        _row_items=_grid_items(root, "rowItems"),
+        _col_items=_grid_items(root, "colItems"),
+        _shared_items=shared_items,
+        _field_items=field_items,
         _field_names=tuple(field_names),
     )
 
