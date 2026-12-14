@@ -551,6 +551,10 @@ def _feeder_eligible(pivot: Any) -> bool:
     """
     if pivot._has_hidden_items:
         return False
+    # Values in rows (the -2 field among the row fields) render as extra row
+    # lines, not as columns: the feeder would silently change the layout.
+    if getattr(pivot, "_data_on_rows", False):
+        return False
     if len(pivot.row_fields) != 1 or len(pivot.col_fields) > 1 or not pivot.data_fields:
         return False
     return not any(

@@ -572,6 +572,13 @@ def decode_pivot_table(data: bytes) -> dict[str, Any]:
             section = None
         elif kind == _LI and len(payload) >= 12:
             pending_li = struct.unpack_from("<HHII", payload, 0)
+            if pending_li[2] == 0 and section is not None:
+                # An item with no indexes (a lone data line) has no
+                # BrtBeginSXLIIndexes record following it.
+                repeat, item_kind, _count, data_index = pending_li
+                kind_name = {0: None, 1: "default", _DISPLAY_GRAND: "grand"}.get(item_kind, f"kind{item_kind}")
+                facts[f"{section}_items"].append(((), kind_name, data_index, repeat))
+                pending_li = None
         elif kind == _LI_INDEXES and pending_li is not None and section is not None:
             repeat, item_kind, count, data_index = pending_li
             xs = tuple(struct.unpack_from("<I", payload, 4 * i)[0] for i in range(min(count, len(payload) // 4)))

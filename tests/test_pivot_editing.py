@@ -814,6 +814,44 @@ def test_page_field_pivot_definition_edit_saves_without_rerender(tmp_path):
         workbook.close()
 
 
+@pytest.mark.parametrize("fixture", ("wide-rows.xlsb", "wide-cols.xlsb", "data-on-rows.xlsb"))
+def test_wide_xlsb_pivots_reject_field_count_changes(tmp_path, fixture):
+    # Excel-authored wide layouts (tools/capture_xlsb.py --pivots): value
+    # edits save through the stored grid, but adding/removing value fields
+    # needs a re-render the compact feeder cannot produce for them.
+    path = tmp_path / "wide.xlsb"
+    path.write_bytes(_fixture(fixture).read_bytes())
+    before = path.read_bytes()
+    workbook = load_workbook(path)
+    try:
+        from xlspy import LoadedPivotField
+
+        pivot = next(p for ws in workbook.worksheets if ws.pivots for p in ws.pivots)
+        pivot.data_fields.append(LoadedPivotField("Quarter", "sum"))
+        with pytest.raises(UnsupportedFeatureError, match="compact"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+    assert path.read_bytes() == before
+
+
+def test_data_on_rows_pivot_function_edit_still_rerenders(tmp_path):
+    path = tmp_path / "rows.xlsb"
+    path.write_bytes(_fixture("data-on-rows.xlsb").read_bytes())
+    workbook = load_workbook(path)
+    try:
+        pivot = next(p for ws in workbook.worksheets if ws.pivots for p in ws.pivots)
+        assert pivot._data_on_rows
+        pivot.data_fields[0].function = "average"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Summary")
+    # East's Sales average ((900+1100)/2) replaces the sum at its rows line.
+    assert rows[4][1] == 1000.0
+
+
 def test_unsupported_pivot_is_preserved_and_edit_refused(tmp_path):
     # A pivot whose cache field carries a formula (calculated field) loads
     # read-only: an edit attempt is refused, a plain save keeps every part.

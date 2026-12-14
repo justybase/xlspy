@@ -182,6 +182,7 @@ def _pivot_variant(
     location="A3",
     number_format=None,
     table_rows=None,
+    edit=None,
 ):
     return {
         "rows": rows,
@@ -191,7 +192,12 @@ def _pivot_variant(
         "location": location,
         "number_format": number_format,
         "table_rows": table_rows,
+        "edit": edit,
     }
+
+
+def _values_on_rows(pivot):
+    pivot.PivotFields("Values").Orientation = XL_ROW
 
 
 import datetime as _datetime
@@ -282,6 +288,14 @@ _DATE_TEXT_ROWS = [
 
 PIVOT_VARIANTS = {
     "pivot_base": _pivot_variant(),
+    "pivot_two_row_fields": _pivot_variant(rows=("Region", "Product")),
+    "pivot_two_col_fields": _pivot_variant(columns=("Quarter", "Product")),
+    "pivot_two_row_two_values": _pivot_variant(
+        rows=("Region", "Product"), values=(("Sales", XL_SUM), ("Units", XL_SUM))
+    ),
+    "pivot_data_on_rows": _pivot_variant(
+        values=(("Sales", XL_SUM), ("Units", XL_SUM)), edit=_values_on_rows
+    ),
     "pivot_bool_row": _pivot_variant(rows=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_ROWS),
     "pivot_bool_column": _pivot_variant(
         rows=("Region",), columns=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_ROWS
@@ -350,6 +364,8 @@ def build_pivot(excel, out_dir, name, spec):
             target.Function = function
             if spec["number_format"]:
                 target.NumberFormat = spec["number_format"]
+        if spec.get("edit"):
+            spec["edit"](pivot)
         pivot.SaveData = False
         path = os.path.join(out_dir, f"{name}.xlsb")
         if os.path.exists(path):
