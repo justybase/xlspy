@@ -289,6 +289,34 @@ def test_excel_shows_xlspys_timeline(tmp_path, excel):
         _retry(lambda: workbook.Close(False))
 
 
+def test_excel_filters_the_pivot_with_xlspys_xlsb_slicer(tmp_path, excel):
+    path = tmp_path / "slicer.xlsb"
+    table = ExcelTable("SalesTable", "A1:B3")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            [["Region", "Sales"], ["North", 100], ["South", 50]],
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A5", name="PivotExcel")],
+            pivot_slicers=[PivotSlicer("PivotExcel", "Region", anchor="D2")],
+        )
+
+    workbook = _open(excel, path)
+    try:
+        assert _retry(lambda: workbook.SlicerCaches.Count) == 1
+        cache = _retry(lambda: workbook.SlicerCaches(1))
+        assert cache.Name == "Slicer_Region"
+        pivot_table = _retry(lambda: workbook.Worksheets("Data").PivotTables(1))
+        _retry(lambda: pivot_table.RefreshTable())
+        items = cache.SlicerItems
+        _retry(lambda: setattr(items(1), "Selected", False))  # deselect North
+        grid = _retry(lambda: pivot_table.TableRange2.Value2)
+        flat = [value for row in grid for value in row]
+        assert "South" in flat and "North" not in flat
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
 def test_excel_reads_an_edited_pivot_without_a_refresh(tmp_path, excel):
     path = tmp_path / "edited.xlsx"
     _write(path, {"rows": "Region", "values": "Sales"}, XlsxWriter)

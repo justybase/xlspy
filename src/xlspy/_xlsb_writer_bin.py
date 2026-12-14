@@ -39,6 +39,7 @@ from ._scalars import is_pandas_missing, native_cell_value, plain_value
 from ._errors import CellError
 from ._xlsb_slicers import (
     sheet_slicers_bin,
+    sheet_timelines_bin,
 )
 from ._xlsb_sparklines import sparklines_bin
 from ._writer_common import FilterData, SheetSpec
@@ -255,6 +256,7 @@ class _XlsbBinMixin(_XlsbWriterHost):
         link_rids: dict | None = None,
         link_rid_start: int = 2,
         slicer_rel: str | None = None,
+        timeline_rel: str | None = None,
     ) -> None:
         # The checked options travel as one object; these locals feed the record
         # writer and the tail of the sheet.
@@ -337,6 +339,7 @@ class _XlsbBinMixin(_XlsbWriterHost):
                 table_rel_ids,
                 comment_vml_rid,
                 slicer_rel,
+                timeline_rel,
             )
             _set_dimension(head, state.used.payload())
             head += self._sheet_columns(
@@ -1322,6 +1325,7 @@ class _XlsbBinMixin(_XlsbWriterHost):
         table_rel_ids: list[str] | None,
         comment_vml_rid: Any,
         slicer_rel: str | None,
+        timeline_rel: str | None = None,
     ) -> None:
         """Write the records after the rows: protection, auto filter, merged cells,
         conditional formats, validations, hyperlinks, print settings, drawing, table
@@ -1383,6 +1387,8 @@ class _XlsbBinMixin(_XlsbWriterHost):
             )
         if slicer_rel is not None:
             buffer.write(sheet_slicers_bin(slicer_rel))
+        if timeline_rel is not None:
+            buffer.write(sheet_timelines_bin(timeline_rel))
         # Excel writes the ignored-error block just before the trailing FRT block.
         buffer.write(ignored_errors_bin(spec.ignored_errors))
         buffer.write(self._sheet1Bytes[346:])

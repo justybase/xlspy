@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import struct
 import uuid
+from datetime import date, datetime
 from typing import Any
 
 from ._xlsb_metadata import read_wide, records, wide_string
 from .biff_utils import build_record
+from .excel_dates import datetime_to_serial
 from .pivots import _BLANK, PivotRender, _is_number, _sort_key, _Stats
 from .refs import column_label, parse_cell_range
 
@@ -107,15 +109,20 @@ _VIEW_TAIL = (
     + build_record(0x1389)
     + build_record(_FRT_END)
 )
-_CACHE_TAIL = (
-    build_record(_FRT_BEGIN, bytes.fromhex("020e0000"))
-    + build_record(0x42A, bytes(9))
-    + build_record(0x42B)
-    + build_record(_FRT_END)
-    + build_record(_FRT_BEGIN, bytes.fromhex("54000200"))
-    + build_record(0x1421, b"\x01")
-    + build_record(_FRT_END)
-)
+
+
+def _cache_tail(pivot_cache_id: int = 0) -> bytes:
+    """The cache tail; its 0x42A record carries the pivotCacheId slicers bind to (0 without any)."""
+    return (
+        build_record(_FRT_BEGIN, bytes.fromhex("020e0000"))
+        + build_record(0x42A, bytes(5) + struct.pack("<I", pivot_cache_id))
+        + build_record(0x42B)
+        + build_record(_FRT_END)
+        + build_record(_FRT_BEGIN, bytes.fromhex("54000200"))
+        + build_record(0x1421, b"\x01")
+        + build_record(_FRT_END)
+    )
+
 
 _AXIS_ROW, _AXIS_COL, _AXIS_PAGE, _AXIS_DATA = 0x01, 0x02, 0x04, 0x08
 _XLSB_SUBTOTAL_CODES = {"sum": 0, "count": 1, "average": 2, "max": 3, "min": 4}
@@ -124,6 +131,8 @@ _DISPLAY_GRAND = 0x0D  # BrtBeginSXLI item type of a grand total
 # BrtBeginPCDFAtbl type flags (read off Excel's files).
 _BASE, _NON_DATE, _STRING, _BLANK_FLAG = 0x0400, 0x0002, 0x0008, 0x0010
 _SEMI_MIXED, _MIXED, _NUMBER, _INTEGER = 0x0001, 0x0020, 0x0140, 0x0080
+_DATE_FLAGS = 0x0504  # a field holding only dates (BrtPCDItemDate items follow)
+_ITEM_DATE = 0x19
 
 
 def _uid(kind: str, number: int, name: str) -> bytes:
@@ -136,15 +145,22 @@ def _header(kind: str, number: int, name: str) -> bytes:
 
 
 def _check(stats: _Stats, field: str) -> None:
+    if stats.dates and not stats.count and not stats.text and not stats.other:
+        return  # a pure date field has its own item records
     if stats.unsupported:
         raise ValueError(
-            f"pivot field {field!r} holds dates, booleans or NaN, which a pivot "
+            f"pivot field {field!r} holds booleans, NaN or mixed types, which a pivot "
             "table in XLSB cannot read; use XLSX for this pivot"
         )
 
 
 def _type_flags(stats: _Stats) -> int:
     """The BrtBeginPCDFAtbl flags for what a field holds."""
+    if stats.dates and not stats.count and not stats.text:
+        flags = _DATE_FLAGS
+        if stats.blank:
+            flags |= _BLANK_FLAG | _SEMI_MIXED
+        return flags
     flags = _BASE | _NON_DATE
     if stats.count:
         flags |= _NUMBER | (_INTEGER if stats.integer else 0)
@@ -163,10 +179,18 @@ def _field_items(stats: _Stats, values: list | None) -> bytes:
     payload = struct.pack("<HI", _type_flags(stats), count)
     if stats.count:
         payload += struct.pack("<dd", stats.low, stats.high)
+    elif stats.dates and not stats.text:
+        low_date, high_date = stats.low_date, stats.high_date
+        assert low_date is not None and high_date is not None
+        payload += struct.pack("<dd", datetime_to_serial(low_date.date()), datetime_to_serial(high_date.date()))
     items = []
     for value in values or ():
         if value is _BLANK:
             items.append(build_record(_ITEM_MISSING))
+        elif isinstance(value, datetime) and value.time() != datetime.min.time():
+            raise ValueError("an XLSB pivot cache cannot store datetimes with a time of day; use XLSX")
+        elif isinstance(value, (datetime, date)):
+            items.append(build_record(_ITEM_DATE, struct.pack("<HHI", value.year, value.month, value.day)))
         elif _is_number(value):
             items.append(build_record(_ITEM_NUMBER, struct.pack("<d", float(value))))
         else:
@@ -174,7 +198,7 @@ def _field_items(stats: _Stats, values: list | None) -> bytes:
     return build_record(_FIELD_ITEMS, payload) + b"".join(items) + build_record(_END_FIELD_ITEMS)
 
 
-def pivot_cache_bin(render: PivotRender) -> bytes:
+def pivot_cache_bin(render: PivotRender, pivot_cache_id: int = 0) -> bytes:
     """The cache definition: the source table and one field per column."""
     refreshed = _CACHE_FLAGS + struct.pack("<d", _REFRESHED_DATE) + b"\x01"
     parts = [
@@ -202,7 +226,7 @@ def pivot_cache_bin(render: PivotRender) -> bytes:
         parts.append(_field_items(stats, values))
         parts.append(build_record(_END_FIELD))
     parts.append(build_record(_END_FIELDS))
-    parts.append(_CACHE_TAIL)
+    parts.append(_cache_tail(pivot_cache_id))
     parts.append(build_record(_END_CACHE_DEF))
     return b"".join(parts)
 

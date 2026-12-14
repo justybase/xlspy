@@ -91,9 +91,13 @@ class _XlsbSheetMixin(_XlsbWriterHost):
             self._sheet_print[sheet_id - 1] = spec.print_settings
         if spec.shapes:
             self._sheet_shapes[sheet_id] = spec.shapes
-        if spec.slicers:
-            self._sheet_slicers[sheet_id] = spec.slicers
-        has_drawing = bool(spec.charts or spec.images or spec.shapes or spec.slicers)
+        if spec.slicers or spec.pivot_slicers:
+            self._sheet_slicers[sheet_id] = [*spec.slicers, *spec.pivot_slicers]
+        if spec.timelines:
+            self._sheet_timelines[sheet_id] = spec.timelines
+        has_drawing = bool(
+            spec.charts or spec.images or spec.shapes or spec.slicers or spec.pivot_slicers or spec.timelines
+        )
         if has_drawing:
             self._sheet_drawings.add(sheet_id)
         table_ids: list[int] = []
@@ -134,8 +138,12 @@ class _XlsbSheetMixin(_XlsbWriterHost):
             2 + len(table_ids) + int(has_drawing) + (2 if has_comments else 0) + int(bool(spec.threaded_comments))
         )
         # The sheet's slicer part comes next; its id is known before the rows stream.
-        slicer_rid = f"rId{link_rid_start}" if spec.slicers else None
+        slicer_rid = f"rId{link_rid_start}" if spec.slicers or spec.pivot_slicers else None
         link_rid_start += int(slicer_rid is not None)
+        timeline_rid = f"rId{link_rid_start}" if spec.timelines else None
+        link_rid_start += int(timeline_rid is not None)
+        if timeline_rid is not None:
+            self._sheet_timeline_rels[sheet_id] = timeline_rid
         # Formulas written while the rows stream may refer to this sheet's tables.
         self._sheet_table_scope = (sheet_name, spec.tables, table_ids, table_header_cells) if spec.tables else None
         try:
@@ -150,6 +158,7 @@ class _XlsbSheetMixin(_XlsbWriterHost):
                 link_rids=link_rids,
                 link_rid_start=link_rid_start,
                 slicer_rel=slicer_rid,
+                timeline_rel=timeline_rid,
             )
             self._sheet_link_rels[sheet_id] = link_rids
             self._register_sheet_parts(
@@ -163,6 +172,7 @@ class _XlsbSheetMixin(_XlsbWriterHost):
                 table_header_cells,
                 table_totals_cells,
                 slicer_rid,
+                timeline_rid,
             )
             self._zf.writestr(f"xl/worksheets/_rels/sheet{sheet_id}.bin.rels", self._create_worksheet_rels(sheet_id))
             self._zf.writestr(f"xl/worksheets/binaryIndex{sheet_id}.bin", self._binaryIndexBin)
@@ -185,6 +195,7 @@ class _XlsbSheetMixin(_XlsbWriterHost):
         table_header_cells: dict,
         table_totals_cells: dict,
         slicer_rid: str | None,
+        timeline_rid: str | None = None,
     ) -> None:
         """After the sheet part is written: number its pivots and queue those for
         later sheets, encode its table parts from the header and totals cells seen,
@@ -219,7 +230,11 @@ class _XlsbSheetMixin(_XlsbWriterHost):
             )
             table_columns[table.display_name.casefold()] = (table_id, names)
         if slicer_rid is not None:
-            self._write_slicer_parts(sheet_id, slicer_rid, spec.slicers, table_columns)
+            self._write_slicer_parts(
+                sheet_id, slicer_rid, spec.slicers, table_columns, spec.pivot_slicers, pending_pivots + own_pivots
+            )
+        if timeline_rid is not None:
+            self._write_timeline_parts(sheet_id, timeline_rid, spec.timelines, pending_pivots + own_pivots)
 
     def write_dataframe(
         self,

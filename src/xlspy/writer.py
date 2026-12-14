@@ -102,7 +102,7 @@ from .pivots import (
     pivot_table_rels_xml as pivot_table_rels_xml,
     tee_rows as tee_rows,
 )
-from .slicers import Slicer as Slicer, normalize_slicers as normalize_slicers
+from .slicers import Slicer as Slicer, Timeline as Timeline, normalize_slicers as normalize_slicers
 from .sparklines import normalize_sparklines as normalize_sparklines
 from .printing import PrintSettings as PrintSettings, normalize_print_settings as normalize_print_settings
 from .data_validation import DataValidation as DataValidation, normalize_validations as normalize_validations
@@ -321,6 +321,12 @@ class XlsbWriter(
         self._sheet_slicers: dict[int, list[Slicer]] = {}
         # Sheet id -> (slicer part number, relationship id); one part holds a sheet's slicers.
         self._sheet_slicer_parts: dict[int, tuple[int, str]] = {}
+        self._sheet_timelines: dict[int, list[Timeline]] = {}
+        self._timeline_cache_names: list[str] = []
+        self._next_timeline_part = 1
+        self._sheet_timeline_parts: dict[int, tuple[int, str]] = {}
+        self._sheet_timeline_rels: dict[int, str] = {}
+        self._pivot_slicer_cache_ids: dict[int, int] = {}
         # Cache names, in cache part order (slicerCache1.bin, ...).
         self._slicer_cache_names: list[str] = []
         # Casefolded pivot-table names, the rendered pivots (cache i is workbook

@@ -10,7 +10,9 @@ from xlspy import (
     PivotSlicer,
     PivotTable,
     Timeline,
+    XlsbWriter,
     XlsxWriter,
+    load_workbook,
 )
 
 ROWS = [
@@ -76,6 +78,43 @@ def test_date_cache_field_declares_its_dates(tmp_path):
     assert 'containsDate="1"' in cache_def
     assert 'minDate="2024-01-05T00:00:00"' in cache_def
     assert 'maxDate="2024-03-16T00:00:00"' in cache_def
+
+
+def write_xlsb_book(path, **kwargs):
+    table = ExcelTable("SalesTable", "A1:C4")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="OrderDate", values="Sales", location="A6", name="PivotExcel")],
+            **kwargs,
+        )
+    return path
+
+
+def test_xlsb_pivot_slicer_and_timeline_parts(tmp_path):
+    path = write_xlsb_book(
+        tmp_path / "book.xlsb",
+        pivot_slicers=[PivotSlicer("PivotExcel", "OrderDate", anchor="E2")],
+        timelines=[Timeline("PivotExcel", "OrderDate", anchor="E12", name="OrderDateTimeline")],
+    )
+    archive = parts(path)
+    assert "xl/slicerCaches/slicerCache1.bin" in archive
+    assert "xl/slicers/slicer1.bin" in archive
+    assert archive["xl/timelineCaches/timelineCache1.xml"]
+    assert b"Timeline_OrderDate" in archive["xl/timelines/timeline1.xml"]
+    rels = archive["xl/worksheets/_rels/sheet1.bin.rels"].decode()
+    assert "../slicers/slicer1.bin" in rels
+    assert "../timelines/timeline1.xml" in rels
+    # The pivot itself loads back with its date field.
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.row_fields == ("OrderDate",)
+        assert pivot.supports_edit is False
+    finally:
+        workbook.close()
 
 
 def test_slicer_requires_a_named_pivot(tmp_path):

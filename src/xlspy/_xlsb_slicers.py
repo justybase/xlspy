@@ -18,6 +18,7 @@ The drawing frames are the same XML as in XLSX (``slicer_frame_xml``).
 from __future__ import annotations
 
 import struct
+from typing import Any
 
 from ._xlsb_metadata import wide_string
 from .biff_utils import build_record
@@ -39,6 +40,11 @@ _BEGIN_TABLE_CACHE, _END_TABLE_CACHE = 0x81D, 0x81E
 _BEGIN_SHEET_LIST, _END_SHEET_LIST = 0x437, 0x438
 _SHEET_SLICER_PART, _END_SHEET_SLICER_PART = 0x439, 0x43A
 _BEGIN_BOOK_CACHES, _BOOK_CACHE = 0x81B, 0x81C
+_PCD_BEGIN, _PCD_ITEMS, _PCD_END = 0x44C, 0x44E, 0x44D
+_BEGIN_BOOK_TIMELINES, _END_BOOK_TIMELINES = 0x823, 0x824
+_BOOK_TIMELINE, _END_BOOK_TIMELINE = 0x825, 0x826
+_BEGIN_SHEET_TIMELINES, _END_SHEET_TIMELINES = 0x827, 0x828
+_SHEET_TIMELINE, _END_SHEET_TIMELINE = 0x829, 0x82A
 
 _SHOW_CAPTION = 0x01
 _SLICER_FLAGS = 0x02 | _SHOW_CAPTION  # as Excel writes a default slicer
@@ -93,6 +99,48 @@ def sheet_slicers_bin(rel_id: str) -> bytes:
         + build_record(_SHEET_SLICER_PART, _rel_id(rel_id))
         + build_record(_END_SHEET_SLICER_PART)
         + build_record(_END_SHEET_LIST)
+        + build_record(_FRT_END)
+    )
+
+
+def pivot_slicer_cache_bin(slicer: Any, pivot_name: str, tab_id: int, pivot_cache_id: int, item_count: int) -> bytes:
+    """A pivot slicer cache part: the pivot it drives and every item selected."""
+    items = struct.pack("<I", item_count) + b"".join(struct.pack("<IB", index, 1) for index in range(item_count))
+    return (
+        build_record(_BEGIN_CACHE)
+        + build_record(_BEGIN_CACHE_DEF, wide_string(slicer.cache_name) + wide_string(slicer.field))
+        + build_record(_CACHE_PIVOT_TABLES, struct.pack("<II", 1, tab_id) + wide_string(pivot_name))
+        + build_record(_PCD_BEGIN, struct.pack("<II", 0, pivot_cache_id) + b"\x35")
+        + build_record(_PCD_ITEMS, items)
+        + build_record(_PCD_END)
+        + build_record(_END_CACHE_DEF)
+        + build_record(_END_CACHE)
+    )
+
+
+def sheet_timelines_bin(rel_id: str) -> bytes:
+    """The worksheet FRT block naming the sheet's timeline part by relationship id."""
+    return (
+        build_record(_FRT_BEGIN, _FRT_2013)
+        + build_record(_BEGIN_SHEET_TIMELINES)
+        + build_record(_SHEET_TIMELINE, _rel_id(rel_id))
+        + build_record(_END_SHEET_TIMELINE)
+        + build_record(_END_SHEET_TIMELINES)
+        + build_record(_FRT_END)
+    )
+
+
+def workbook_timelines_bin(rel_ids: list[str]) -> bytes:
+    """The workbook FRT block listing every timeline cache by relationship id."""
+    if not rel_ids:
+        return b""
+    return (
+        build_record(_FRT_BEGIN, _FRT_2013)
+        + build_record(_BEGIN_BOOK_TIMELINES)
+        + b"".join(
+            build_record(_BOOK_TIMELINE, _rel_id(rel_id)) + build_record(_END_BOOK_TIMELINE) for rel_id in rel_ids
+        )
+        + build_record(_END_BOOK_TIMELINES)
         + build_record(_FRT_END)
     )
 

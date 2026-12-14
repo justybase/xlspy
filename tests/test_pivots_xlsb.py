@@ -284,22 +284,29 @@ def test_output_is_deterministic():
 # -- refusals -----------------------------------------------------------------
 
 
-def test_dates_in_a_pivot_field_are_refused():
+def test_dates_in_a_pivot_field_are_supported(tmp_path):
     import datetime
 
     rows = [["Day", "Sales"], [datetime.date(2024, 1, 1), 1], [datetime.date(2024, 1, 2), 2]]
-    with pytest.raises(ValueError, match="dates, booleans or NaN"):
+    path = tmp_path / "dates.xlsb"
+    path.write_bytes(
         make(
             XlsbWriter,
             [PivotTable(source="SalesTable", rows="Day", values="Sales", location="A5")],
             rows=rows,
             ref="A1:B3",
         )
+    )
+    book = load_workbook(path)
+    try:
+        assert book["Data"].pivots[0].row_fields == ("Day",)
+    finally:
+        book.close()
 
 
 def test_booleans_in_a_value_field_are_refused():
     rows = [["Region", "Flag"], ["North", True], ["South", False]]
-    with pytest.raises(ValueError, match="dates, booleans or NaN"):
+    with pytest.raises(ValueError, match="booleans, NaN or mixed types"):
         make(
             XlsbWriter,
             [PivotTable(source="SalesTable", rows="Region", values="Flag", location="A5")],

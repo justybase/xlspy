@@ -14,17 +14,21 @@ from . import chart_parts
 from .styles import (
     parse_cell_range,
 )
-from ._extlst import REL_SLICER, REL_SLICER_CACHE
+from ._extlst import CT_TIMELINE, CT_TIMELINE_CACHE, REL_SLICER, REL_SLICER_CACHE, REL_TIMELINE, REL_TIMELINE_CACHE
 from .biff_utils import build_record, iter_records
 from ._xlsb_cf import FORMULA_RULES, dxf_payload, rule_bin
 from ._text import check_cell_text
 from ._xlsb_slicers import (
     CT_SLICER_BIN,
     CT_SLICER_CACHE_BIN,
+    pivot_slicer_cache_bin,
     slicer_cache_bin,
     slicers_part_bin,
     workbook_slicer_caches_bin,
+    workbook_timelines_bin,
 )
+from .slicers import pivot_cache_uid, timeline_cache_xml, timeline_part_xml
+import datetime as _datetime
 from ._xlsb_pivots import (
     CT_PIVOT_CACHE_BIN,
     CT_PIVOT_TABLE_BIN,
@@ -33,6 +37,7 @@ from ._xlsb_pivots import (
     workbook_pivot_caches_bin,
 )
 from .pivots import (
+    _BLANK,
     pivot_table_rels_xml,
 )
 from ._xlsb_writer_consts import (
@@ -289,7 +294,7 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             ]
             self._zf.writestr(
                 f"xl/pivotCache/pivotCacheDefinition{render.cache_id}.bin",
-                pivot_cache_bin(render),
+                pivot_cache_bin(render, self._pivot_slicer_cache_ids.get(render.cache_id, 0)),
             )
             self._zf.writestr(
                 f"xl/pivotTables/pivotTable{render.pivot_id}.bin",
@@ -304,6 +309,11 @@ class _XlsbPartsMixin(_XlsbWriterHost):
         """Workbook relationship ids of the pivot caches, after the slicer caches."""
         first = self._sheet_count + 4 + len(self._slicer_cache_names)
         return [f"rId{first + index}" for index in range(len(self._pivot_renders))]
+
+    def _timeline_cache_rel_ids(self) -> list[str]:
+        """Workbook relationship ids of the timeline caches, after the pivot caches."""
+        first = self._sheet_count + 4 + len(self._slicer_cache_names) + len(self._pivot_renders)
+        return [f"rId{first + index}" for index in range(len(self._timeline_cache_names))]
 
     def _write_threaded_parts(self) -> None:
         """Write the sheet conversations and the workbook people, and add the
@@ -364,6 +374,7 @@ class _XlsbPartsMixin(_XlsbWriterHost):
                     images=self._sheet_images.get(sheet_id, []),
                     shapes=self._sheet_shapes.get(sheet_id, []),
                     slicers=self._sheet_slicers.get(sheet_id, []),
+                    timelines=self._sheet_timelines.get(sheet_id, []),
                 ),
             )
             self._zf.writestr(
@@ -441,6 +452,11 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             f'<Override PartName="/xl/pivotCache/pivotCacheDefinition{render.cache_id}.bin" ContentType="{CT_PIVOT_CACHE_BIN}"/>'
             for render in self._pivot_renders
         )
+        comment_parts += "".join(
+            f'<Override PartName="/xl/timelines/timeline{index + 1}.xml" ContentType="{CT_TIMELINE}"/>'
+            f'<Override PartName="/xl/timelineCaches/timelineCache{index + 1}.xml" ContentType="{CT_TIMELINE_CACHE}"/>'
+            for index in range(len(self._timeline_cache_names))
+        )
         theme_part = '<Override PartName="/xl/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
         metadata_part = (
             '<Override PartName="/xl/metadata.bin" ContentType="application/vnd.ms-excel.sheetMetadata"/>'
@@ -504,6 +520,11 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             f'Target="pivotCache/pivotCacheDefinition{render.cache_id}.bin"/>'
             for render, rel_id in zip(self._pivot_renders, self._pivot_cache_rel_ids())
         )
+        relationships.extend(
+            f'<Relationship Id="{rel_id}" Type="{REL_TIMELINE_CACHE}" '
+            f'Target="timelineCaches/timelineCache{index + 1}.xml"/>'
+            for index, rel_id in enumerate(self._timeline_cache_rel_ids())
+        )
         if self._sheet_threaded_comments:
             # After the pivot caches, so their relationship ids do not move.
             relationships.append(
@@ -521,10 +542,19 @@ class _XlsbPartsMixin(_XlsbWriterHost):
 {"".join(relationships)}
 </Relationships>"""
 
-    def _write_slicer_parts(self, sheet_id: int, rel_id: str, slicers: Any, table_columns: Any) -> None:
+    def _write_slicer_parts(
+        self,
+        sheet_id: int,
+        rel_id: str,
+        slicers: Any,
+        table_columns: Any,
+        pivot_slicers: Any = (),
+        pivots: Any = (),
+    ) -> None:
         """Write the sheet's slicer part and one cache part per slicer.
 
-        Runs after the rows streamed, when the tables' column names are known.
+        Runs after the rows streamed, when the tables' column names (for table
+        slicers) and the pivots' shared items (for pivot slicers) are known.
         """
         for slicer in slicers:
             table_id, names = table_columns[slicer.table.casefold()]
@@ -539,9 +569,66 @@ class _XlsbPartsMixin(_XlsbWriterHost):
                 f"xl/slicerCaches/slicerCache{len(self._slicer_cache_names)}.bin",
                 slicer_cache_bin(slicer, table_id, column_id),
             )
+        for slicer in pivot_slicers or ():
+            render = next((item for item in pivots if item.plan.name.casefold() == slicer.pivot.casefold()), None)
+            if render is None:
+                raise ValueError(f"pivot slicer pivot {slicer.pivot!r} is not placed on this sheet")
+            field_index = next(
+                (i for i, column in enumerate(render.column_names) if column.casefold() == slicer.field.casefold()),
+                None,
+            )
+            if field_index is None:
+                raise ValueError(f"pivot field {slicer.field!r} is not a column of pivot {slicer.pivot!r}")
+            tab_id = (self._sheet_index_by_name(render.plan.target_sheet) or 0) + 1
+            cache_id = pivot_cache_uid(render.plan.name, slicer.cache_name)
+            self._pivot_slicer_cache_ids[render.cache_id] = cache_id
+            self._slicer_cache_names.append(slicer.cache_name)
+            self._zf.writestr(
+                f"xl/slicerCaches/slicerCache{len(self._slicer_cache_names)}.bin",
+                pivot_slicer_cache_bin(
+                    slicer, render.plan.name, tab_id, cache_id, len(render.shared_items.get(field_index, ()))
+                ),
+            )
         part_no = len(self._sheet_slicer_parts) + 1
         self._sheet_slicer_parts[sheet_id] = (part_no, rel_id)
-        self._zf.writestr(f"xl/slicers/slicer{part_no}.bin", slicers_part_bin(slicers))
+        self._zf.writestr(f"xl/slicers/slicer{part_no}.bin", slicers_part_bin([*slicers, *(pivot_slicers or ())]))
+
+    def _write_timeline_parts(self, sheet_id: int, rel_id: str, timelines: Any, pivots: Any) -> None:
+        """Write the sheet's timeline parts (XML in XLSB too) and their caches."""
+        for timeline in timelines or ():
+            render = next((item for item in pivots if item.plan.name.casefold() == timeline.pivot.casefold()), None)
+            if render is None:
+                raise ValueError(f"timeline pivot {timeline.pivot!r} is not placed on this sheet")
+            field_index = next(
+                (i for i, column in enumerate(render.column_names) if column.casefold() == timeline.field.casefold()),
+                None,
+            )
+            if field_index is None:
+                raise ValueError(f"pivot field {timeline.field!r} is not a column of pivot {timeline.pivot!r}")
+            dates = []
+            for value in render.shared_items.get(field_index, ()):
+                if isinstance(value, _datetime.datetime):
+                    dates.append(value.date())
+                elif isinstance(value, _datetime.date):
+                    dates.append(value)
+                elif value is not None and value is not _BLANK and value != "":
+                    raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} holds non-dates")
+            if not dates:
+                raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} has no dates")
+            start = _datetime.date(min(dates).year, 1, 1)
+            end = _datetime.date(max(dates).year + 1, 1, 1)
+            tab_id = (self._sheet_index_by_name(render.plan.target_sheet) or 0) + 1
+            part_no = self._next_timeline_part
+            self._next_timeline_part += 1
+            cache_id = pivot_cache_uid(render.plan.name, timeline.cache_name)
+            self._pivot_slicer_cache_ids[render.cache_id] = cache_id
+            self._sheet_timeline_parts[sheet_id] = (part_no, rel_id)
+            self._timeline_cache_names.append(timeline.cache_name)
+            self._zf.writestr(f"xl/timelines/timeline{part_no}.xml", timeline_part_xml(timeline, start))
+            self._zf.writestr(
+                f"xl/timelineCaches/timelineCache{part_no}.xml",
+                timeline_cache_xml(timeline, render.plan.name, tab_id, cache_id, start, end),
+            )
 
     def _create_worksheet_rels(self, sheet_id: int) -> str:
         tables = self._sheet_tables.get(sheet_id, [])
@@ -577,6 +664,9 @@ class _XlsbPartsMixin(_XlsbWriterHost):
         if sheet_id in self._sheet_slicer_parts:
             part_no, rel_id = self._sheet_slicer_parts[sheet_id]
             rels += f'<Relationship Id="{rel_id}" Type="{REL_SLICER}" Target="../slicers/slicer{part_no}.bin"/>'
+        if sheet_id in self._sheet_timeline_parts:
+            part_no, rel_id = self._sheet_timeline_parts[sheet_id]
+            rels += f'<Relationship Id="{rel_id}" Type="{REL_TIMELINE}" Target="../timelines/timeline{part_no}.xml"/>'
         for target, rel_id in self._sheet_link_rels.get(sheet_id, {}).items():
             rels += (
                 f'<Relationship Id="{rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
@@ -619,7 +709,7 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             data.extend(sheet_name_utf16)
 
         data.extend(self._workbookBinMiddle)
-        if self._sheet_print or self._slicer_cache_names:
+        if self._sheet_print or self._slicer_cache_names or self._timeline_cache_names:
             # Print areas, titles and slicer links are names with formulas: use the name table.
             self._formula_context()
         if self._xlsb_formula_context is None:
@@ -637,10 +727,12 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             split = next(record.header_start for record in iter_records(end) if record.record_id == 0x9B)
             end = end[:split] + pivot_caches + end[split:]
         caches = workbook_slicer_caches_bin(self._slicer_cache_rel_ids())
-        if caches:
-            # The slicer cache list follows BrtFileRecover, before the other FRT blocks.
-            split = next(record.data_end for record in iter_records(end) if record.record_id == 0x9B)
-            end = end[:split] + caches + end[split:]
+        timelines = workbook_timelines_bin(self._timeline_cache_rel_ids())
+        insert_at = None
+        if caches or timelines:
+            # The slicer and timeline cache lists follow BrtFileRecover, before the other FRT blocks.
+            insert_at = next(record.data_end for record in iter_records(end) if record.record_id == 0x9B)
+            end = end[:insert_at] + caches + timelines + end[insert_at:]
         data.extend(end)
         if self._xlsb_formula_context is not None or self._workbook_protection is not None:
             return self._metadata_workbook(bytes(data))

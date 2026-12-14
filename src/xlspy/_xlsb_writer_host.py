@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from .rich_text import CellRichText
     from .shapes import Shape
     from .threaded_comments import ThreadedComment
-    from .slicers import Slicer
     from .styles import Style
     from io import BytesIO
 
@@ -82,7 +81,13 @@ class _XlsbWriterHost:
         _sheet_print: dict[int, PrintSettings]
         _sheet_shapes: dict[int, list[Shape]]
         _sheet_slicer_parts: dict[int, tuple[int, str]]
-        _sheet_slicers: dict[int, list[Slicer]]
+        _sheet_slicers: dict[int, list[Any]]
+        _sheet_timelines: dict[int, list[Any]]
+        _timeline_cache_names: list[str]
+        _next_timeline_part: int
+        _sheet_timeline_parts: dict[int, tuple[int, str]]
+        _sheet_timeline_rels: dict[int, str]
+        _pivot_slicer_cache_ids: dict[int, int]
         _sheet_tables: dict[int, list[tuple[Any, ...]]]
         _slicer_cache_names: list[str]
         _slicer_caches: set[str]
@@ -205,7 +210,16 @@ class _XlsbWriterHost:
             col_idx: Any,
             style_override: Any = None,
         ) -> Any: ...
-        def _write_slicer_parts(self, sheet_id: Any, rel_id: Any, slicers: Any, table_columns: Any) -> None: ...
+        def _write_slicer_parts(
+            self,
+            sheet_id: Any,
+            rel_id: Any,
+            slicers: Any,
+            table_columns: Any,
+            pivot_slicers: Any = (),
+            pivots: Any = (),
+        ) -> None: ...
+        def _write_timeline_parts(self, sheet_id: Any, rel_id: Any, timelines: Any, pivots: Any) -> None: ...
         def _write_str(
             self,
             buffer: Any,
@@ -229,5 +243,6 @@ class _XlsbWriterHost:
             link_rids: dict | None = None,
             link_rid_start: int = 2,
             slicer_rel: str | None = None,
+            timeline_rel: str | None = None,
         ) -> Any: ...
         def add_sheet(self, sheet_name: str, hidden: bool = False) -> None: ...

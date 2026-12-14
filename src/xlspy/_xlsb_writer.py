@@ -78,7 +78,7 @@ class XlsbWriterMetadata(_XlsbWriterHost):
         # Excel links each slicer cache to a workbook name holding #N/A; the
         # name record carries flag 0x10 as Excel writes it.
         context = self._formula_context()  # created by _write_workbook_parts before these run
-        for cache_name in self._slicer_cache_names:
+        for cache_name in [*self._slicer_cache_names, *self._timeline_cache_names]:
             context.names.append(_Name(cache_name, None, 0x10, definition=DefinedName(cache_name, "#N/A")))
 
     def _register_print_names(self) -> None:
