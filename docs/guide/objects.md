@@ -329,8 +329,35 @@ for its KPI cards.
 
 Both writers support slicers; XLSB stores them in binary slicer and cache parts, as Excel does.
 A loaded workbook keeps its slicers when it is saved. Removing a sheet that holds table slicers
-from a loaded workbook is refused, because the slicer caches would be left behind. Pivot-table
-slicers and timelines are not supported.
+from a loaded workbook is refused, because the slicer caches would be left behind.
+
+### Pivot slicers and timelines
+
+A pivot slicer filters one field of a pivot table, and a timeline does the
+same for a date field — both are placed on the sheet being written and start
+with everything selected:
+
+```python
+from xlspy import PivotSlicer, Timeline
+
+writer.write_sheet(
+    rows,
+    tables=[sales],
+    pivots=[PivotTable(sales, rows="Region", values="Sales", name="ByRegion")],
+    pivot_slicers=[PivotSlicer("ByRegion", "Region", anchor="F2")],
+    timelines=[Timeline("ByRegion", "OrderDate", anchor="F14", name="ByDate")],
+)
+```
+
+`PivotSlicer(pivot, field, anchor="H2", width=144, height=180, caption=None, name=None, columns=1)`
+and `Timeline(pivot, field, anchor="H2", width=220, height=80, caption=None, name=None)`.
+The pivot must be written by the same call under an explicit `name=`, the
+slicer must sit on the sheet the pivot is placed on, and the field must be
+one of its row, column or page fields; a timeline additionally needs that
+field to hold dates. Both writers support them (XLSB timeline parts are XML
+parts, as Excel stores them). A loaded workbook reads them back as
+`ws.pivot_slicers` and `ws.timelines` (read-only) and keeps their parts when
+saved.
 
 ### Shapes and KPI cards
 
@@ -463,9 +490,9 @@ report.
 | Sparklines (`SparklineGroup`) | Yes | Yes |
 | Table slicers (`Slicer`) | Yes | Yes |
 | Headings, zero values, right-to-left (`show_row_col_headers`, `show_zero_values`, `right_to_left`) | Yes | Yes |
-| Pivot tables (`PivotTable`, compact layout) | Yes | Yes (no dates, booleans or NaN in the fields) |
+| Pivot tables (`PivotTable`, compact layout) | Yes | Yes (dates supported; booleans, NaN and datetimes with a time of day are refused in the fields) |
 | Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Read into the model; edits refused at save |
-| Pivot-table slicers, timelines | No | No |
+| Pivot slicers, timelines (`PivotSlicer`, `Timeline`) | Yes | Yes |
 
 ## Pivot tables (XLSX and XLSB)
 
@@ -521,8 +548,8 @@ written with `write_sheet` (an empty list is enough).
   same sheet as its data keeps the widths the sheet was given. `PivotTable(..., autofit_columns=True)`
   turns it on, as Excel does for new pivots. The option is written for XLSX and XLSB alike.
 - **XLSB:** the same pivots as binary parts (the records were mapped from files
-  Excel saved). The fields a pivot reads cannot hold dates, booleans or NaN: a
-  `ValueError` names the field, and XLSX takes those.
+  Excel saved). Date fields are supported; booleans, NaN and datetimes with a
+  time of day are refused with a `ValueError` naming the field (XLSX takes those).
 - **Not included:** layouts beyond the compact form, and editing pivot tables
   in a loaded XLSB workbook (their parts are preserved). Removing a loaded
   sheet that holds a pivot table is refused in the updaters; in a workbook

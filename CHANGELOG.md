@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-14
+
+### Added
+
+- Pivot slicers and timelines: `PivotSlicer(pivot, field, ...)` and
+  `Timeline(pivot, field, ...)` on `write_sheet()` (both writers; XLSB stores
+  the slicer cache as binary parts and the timeline parts as XML, as Excel
+  does). The pivot must be written by the same call under an explicit
+  `name=` and sit on the sheet the slicer is placed on; a timeline's field
+  must hold dates. Excel filters the pivot when an item is deselected —
+  verified through COM in both formats.
+- Loaded pivot slicers and timelines are read into the model:
+  `ws.pivot_slicers` (`LoadedPivotSlicer`) and `ws.timelines`
+  (`LoadedTimeline`, with its date bounds) in XLSX and XLSB; untouched, their
+  parts keep their bytes at save.
+- `xlspy replace`: stream a CSV, JSONL or JSON file into one worksheet of an
+  existing workbook (`--sheet`/`--sheet-index`, `--coerce` for numbers,
+  booleans and ISO dates, `--output` or `--in-place`). `extract` gains
+  `--all-sheets` (one file per sheet into a directory) and `convert` gains
+  `--values-only`, which streams cell values between formats without loading
+  the workbook model.
+
+### Changed
+
+- Loaded-pivot editing is complete for XLSX: value fields can be added and
+  removed on compact layouts (the definition's field/item sections are
+  regenerated and the report re-rendered), and wider layouts — several row
+  fields, hidden items, page-field selections — are refreshed cell by cell
+  from the stored row/column items, keeping the file's own labels. Calculated
+  and grouped fields remain refused.
+- Loaded XLSB pivots are read into `ws.pivots` (edits refused at save, parts
+  preserved), closing the model gap with XLSX.
+- XLSB pivot caches accept pure date fields (date shared items and type
+  flags), and XLSX pivot caches declare date fields properly
+  (`containsDate` with the date range), so pivots over dates — the kind
+  timelines need — open in Excel.
+- `XlsbWriter` writes threaded comments for new workbooks (binary companion
+  notes, as Excel stores them), matching the XLSX writer.
+
+### Fixed
+
+- A pivot over a date field written to XLSX could be rejected by Excel
+  because its cache field declared no date type; the shared items now carry
+  `containsDate` and the `minDate`/`maxDate` range.
+
 ## [0.17.0] - 2026-12-13
 
 ### Added

@@ -224,7 +224,9 @@ is written. Removing
 a sheet that holds a pivot takes the pivot with it; removing the sheet a
 pivot on another sheet reads from is refused. In XLSB the pivot is read into
 `ws.pivots` the same way, but editing or removing it cannot be saved yet and
-raises `UnsupportedFeatureError`; untouched, its parts keep their bytes.
+raises `UnsupportedFeatureError`; untouched, its parts keep their bytes. The
+sheet's pivot slicers and timelines are read into `ws.pivot_slicers` and
+`ws.timelines` in both formats and kept when the workbook is saved.
 
 Where a loaded XLSB refuses an edit, `XlsbUpdater` may support it, or the
 workbook can be built with `Workbook()` and saved as `.xlsb`.

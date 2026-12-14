@@ -256,6 +256,18 @@ Usability gap fixes, each covered by `tests/test_openpyxl_model_parity.py`:
 **Format symmetry — next release**
 - `XlsbWriter` writes threaded comments for new workbooks, and loaded XLSB
   pivots are read into `ws.pivots` (edits refused at save, parts preserved).
+- XLSX pivot caches declare date fields properly (`containsDate` and the
+  date range), so pivots over dates open in Excel — this is what timelines
+  over a date field build on. XLSB pivot caches accept pure date fields too.
+
+**Pivot completion — 1.0**
+- Value fields can be added and removed on compact-layout loaded pivots (the
+  definition's sections are regenerated and the report re-rendered), and
+  wider layouts — several row fields, hidden items, page selections — are
+  refreshed cell by cell from the stored row/column items.
+- Pivot slicers and timelines are written by both writers (XLSX and XLSB;
+  timeline parts are XML in both) and read back into the model as
+  `ws.pivot_slicers` / `ws.timelines`.
 
 **Long tail**
 - Ignored errors and pivot tables are supported; external links are read-only.
