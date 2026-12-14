@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .printing import PrintSettings
     from .rich_text import CellRichText
     from .shapes import Shape
+    from .threaded_comments import ThreadedComment
     from .slicers import Slicer
     from .styles import Style
     from io import BytesIO
@@ -69,6 +70,7 @@ class _XlsbWriterHost:
         _sheet_chart_ids: dict[int, list[int]]
         _sheet_charts: dict[int, list[Any]]
         _sheet_comments: dict[int, Any]
+        _sheet_threaded_comments: dict[int, dict[str, ThreadedComment]]
         _sheet_count: int
         _has_dynamic: bool
         _sheet_drawings: set[int]

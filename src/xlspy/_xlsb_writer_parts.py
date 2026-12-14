@@ -63,6 +63,16 @@ from ._xlsb_writer_host import _XlsbWriterHost
 from .styles import ColorScaleRule, DataBarRule, DifferentialStyle, IconSetRule
 from ._xlsb_metadata import comments_bin
 from .comments import vml_xml
+from .threaded_comments import (
+    PERSONS_PART,
+    PERSONS_TYPE,
+    PERSON_REL,
+    THREADED_COMMENTS_TYPE,
+    THREADED_REL,
+    classic_companion,
+    persons_xml,
+    threaded_comments_xml,
+)
 from ._xlsb_formulas import compile_formula
 from ._table_totals import totals_choice
 from ._table_totals_names import ILTA_BY_NAME, ILTA_CUSTOM
@@ -295,14 +305,32 @@ class _XlsbPartsMixin(_XlsbWriterHost):
         first = self._sheet_count + 4 + len(self._slicer_cache_names)
         return [f"rId{first + index}" for index in range(len(self._pivot_renders))]
 
+    def _write_threaded_parts(self) -> None:
+        """Write the sheet conversations and the workbook people, and add the
+        classic companion note each conversation needs to be shown by Excel."""
+        people = {}
+        for sheet_id, threads in sorted(self._sheet_threaded_comments.items()):
+            data, sheet_people = threaded_comments_xml(threads, scope=f"xl/worksheets/sheet{sheet_id}.bin")
+            people.update(sheet_people)
+            self._zf.writestr(f"xl/threadedComments/threadedComment{sheet_id}.xml", data)
+            companions = self._sheet_comments.setdefault(sheet_id, {})
+            for ref, thread in threads.items():
+                if thread is not None:
+                    companions.setdefault(ref, classic_companion(thread))
+        if people:
+            self._zf.writestr(PERSONS_PART, persons_xml(people))
+
     def _write_workbook_parts(self) -> None:
         # A sheet that was added but never written still has a part: the content
         # types and workbook relationships name it, and XlsxWriter writes one too.
         for sheet_index in range(self._sheet_count):
             if sheet_index not in self._written_sheets:
                 self._write_empty_sheet(sheet_index)
-        if self._sheet_comments:
-            for sheet_id, comments in self._sheet_comments.items():
+        # Threaded conversations first: their companion notes join the binary
+        # comments parts written below, exactly as in the XLSX writer.
+        self._write_threaded_parts()
+        for sheet_id, comments in self._sheet_comments.items():
+            if comments:
                 part = f"xl/comments/comment{sheet_id}.bin"
                 self._zf.writestr(part, comments_bin(comments, part=part))
                 self._zf.writestr(f"xl/drawings/commentsDrawing{sheet_id}.vml", vml_xml(comments))
@@ -393,6 +421,14 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             comment_parts += (
                 '<Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>'
             )
+        threaded_parts = "".join(
+            f'<Override PartName="/xl/threadedComments/threadedComment{sheet_id}.xml" '
+            f'ContentType="{THREADED_COMMENTS_TYPE}"/>'
+            for sheet_id in sorted(self._sheet_threaded_comments)
+        )
+        if self._sheet_threaded_comments:
+            threaded_parts += f'<Override PartName="/{PERSONS_PART}" ContentType="{PERSONS_TYPE}"/>'
+        comment_parts += threaded_parts
         comment_parts += "".join(
             f'<Override PartName="/xl/slicers/slicer{part_no}.bin" ContentType="{CT_SLICER_BIN}"/>'
             for part_no, _rel_id in self._sheet_slicer_parts.values()
@@ -468,6 +504,11 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             f'Target="pivotCache/pivotCacheDefinition{render.cache_id}.bin"/>'
             for render, rel_id in zip(self._pivot_renders, self._pivot_cache_rel_ids())
         )
+        if self._sheet_threaded_comments:
+            # After the pivot caches, so their relationship ids do not move.
+            relationships.append(
+                f'<Relationship Id="rId{len(relationships) + 1}" Type="{PERSON_REL}" Target="persons/person.xml"/>'
+            )
         if self._has_dynamic:
             relationships.append(
                 f'<Relationship Id="rId{len(relationships) + 1}" '
@@ -522,12 +563,17 @@ class _XlsbPartsMixin(_XlsbWriterHost):
                 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" '
                 f'Target="../drawings/drawing{sheet_id}.xml"/>'
             )
-        if self._sheet_comments.get(sheet_id):
+        if self._sheet_comments.get(sheet_id) or self._sheet_threaded_comments.get(sheet_id):
             index = 2 + len(tables) + int(sheet_id in self._sheet_drawings)
             rels += (
                 f'<Relationship Id="rId{index}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment{sheet_id}.bin"/>'
                 f'<Relationship Id="rId{index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/commentsDrawing{sheet_id}.vml"/>'
             )
+            if self._sheet_threaded_comments.get(sheet_id):
+                rels += (
+                    f'<Relationship Id="rId{index + 2}" Type="{THREADED_REL}" '
+                    f'Target="../threadedComments/threadedComment{sheet_id}.xml"/>'
+                )
         if sheet_id in self._sheet_slicer_parts:
             part_no, rel_id = self._sheet_slicer_parts[sheet_id]
             rels += f'<Relationship Id="{rel_id}" Type="{REL_SLICER}" Target="../slicers/slicer{part_no}.bin"/>'

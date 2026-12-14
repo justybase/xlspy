@@ -26,7 +26,6 @@ from ._xlsb_writer_consts import _capture_cells
 from ._xlsb_writer_host import _XlsbWriterHost
 from ._writer_common import SheetSpec
 from ._metadata import SheetProtection
-from .exceptions import UnsupportedFeatureError
 from ._dataframe_rows import dataframe_to_rows
 
 if TYPE_CHECKING:
@@ -51,8 +50,6 @@ class _XlsbSheetMixin(_XlsbWriterHost):
         self._require_writable()
         spec = self._check_sheet_options(options, check_style=self._reject_rich_style)
         data = coerce_rows(data, self._coercion)
-        if spec.threaded_comments:
-            raise UnsupportedFeatureError("XLSB output does not support threaded comments; write them to XLSX")
         current_sheet = self._worksheet_data[-1][0] if self._worksheet_data else "Sheet1"
         pivot_names = set(self._pivot_names)
         pivot_plans = normalize_pivots(spec.pivots, spec.tables, pivot_names, current_sheet)
@@ -78,6 +75,8 @@ class _XlsbSheetMixin(_XlsbWriterHost):
         sheet_id = self._sheet_count
         if spec.comments:
             self._sheet_comments[sheet_id] = spec.comments
+        if spec.threaded_comments:
+            self._sheet_threaded_comments[sheet_id] = spec.threaded_comments
         if spec.charts:
             self._sheet_charts[sheet_id] = spec.charts
             # Chart caches need only the cells the charts read. Capture those
@@ -128,9 +127,12 @@ class _XlsbSheetMixin(_XlsbWriterHost):
             data = append_rows(data, feeders, sheet_name, pivot_renders)
         drawing_rel = f"rId{2 + len(table_ids)}" if has_drawing else None
         # External hyperlinks take the relationship ids after the others
-        # (binary index, tables, drawing, comments).
+        # (binary index, tables, drawing, comments, threaded conversations).
+        has_comments = bool(spec.comments or spec.threaded_comments)
         link_rids: dict[str, str] = {}
-        link_rid_start = 2 + len(table_ids) + int(has_drawing) + (2 if spec.comments else 0)
+        link_rid_start = (
+            2 + len(table_ids) + int(has_drawing) + (2 if has_comments else 0) + int(bool(spec.threaded_comments))
+        )
         # The sheet's slicer part comes next; its id is known before the rows stream.
         slicer_rid = f"rId{link_rid_start}" if spec.slicers else None
         link_rid_start += int(slicer_rid is not None)
@@ -144,7 +146,7 @@ class _XlsbSheetMixin(_XlsbWriterHost):
                 spec,
                 drawing_rel=drawing_rel,
                 table_rel_ids=table_rel_ids,
-                comment_vml_rid=(f"rId{3 + len(table_ids) + int(has_drawing)}" if spec.comments else None),
+                comment_vml_rid=(f"rId{3 + len(table_ids) + int(has_drawing)}" if has_comments else None),
                 link_rids=link_rids,
                 link_rid_start=link_rid_start,
                 slicer_rel=slicer_rid,

@@ -11,7 +11,6 @@ from xlspy import (
     Comment,
     ExcelReader,
     ThreadedComment,
-    UnsupportedFeatureError,
     XlsbUpdater,
     XlsbWriter,
     XlsxUpdater,
@@ -118,12 +117,35 @@ def test_writer_refuses_none_threaded_comment(tmp_path):
         write_book(path, threaded_comments={"A1": None})
 
 
-def test_xlsb_writer_refuses_threaded_comments(tmp_path):
+def test_xlsb_writer_writes_threaded_comments(tmp_path):
     path = tmp_path / "threads.xlsb"
-    with pytest.raises(UnsupportedFeatureError, match="threaded comments"):
-        with XlsbWriter(path) as writer:
-            writer.add_sheet("Data")
-            writer.write_sheet([["Header"]], threaded_comments={"A1": conversation()})
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            [["Header"], [10]],
+            comments={"B1": Comment("classic", "Ann")},
+            threaded_comments={"A2": conversation()},
+        )
+
+    archive = parts(path)
+    assert "xl/threadedComments/threadedComment1.xml" in archive
+    assert "xl/persons/person.xml" in archive
+    assert b"threadedcomments+xml" in archive["[Content_Types].xml"]
+    assert b"relationships/person" in archive["xl/_rels/workbook.bin.rels"]
+    assert b"threadedComment" in archive["xl/worksheets/_rels/sheet1.bin.rels"]
+
+    with ExcelReader(str(path)) as reader:
+        assert reader.get_comments("Data") == {"B1": Comment("classic", "Ann")}
+        read = reader.get_threaded_comments("Data")["A2"]
+        assert read.text == "Root"
+        assert read.replies[0].text == "A reply"
+
+    workbook = load_workbook(path)
+    sheet = workbook["Data"]
+    assert sheet["A2"].threaded_comment.text == "Root"
+    assert sheet["A2"].comment is None
+    assert sheet["B1"].comment.text == "classic"
+    workbook.close()
 
 
 def test_updater_edits_adds_and_removes_conversations(tmp_path):
@@ -377,10 +399,12 @@ def test_xlsb_loaded_workbook_saves_threaded_edits(tmp_path):
     workbook.close()
 
 
-def test_xlsb_writer_still_refuses_threaded_comments(tmp_path):
+def test_xlsb_writer_threaded_only_sheet(tmp_path):
     path = tmp_path / "plain.xlsb"
-    with pytest.raises(UnsupportedFeatureError, match="threaded"):
-        write_xlsb_book(path, threaded_comments={"A1": conversation()})
+    write_xlsb_book(path, threaded_comments={"A1": conversation()})
+    with ExcelReader(str(path)) as reader:
+        assert reader.get_threaded_comments("Data")["A1"].text == "Root"
+        assert reader.get_comments("Data") == {}
 
     buffer = io.BytesIO()
     with XlsxWriter(buffer) as writer:

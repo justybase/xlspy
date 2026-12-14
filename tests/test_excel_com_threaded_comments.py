@@ -2,7 +2,7 @@
 
 import pytest
 
-from xlspy import ThreadedComment, XlsbUpdater, XlsxWriter, load_workbook
+from xlspy import Comment, ThreadedComment, XlsbUpdater, XlsbWriter, XlsxWriter, load_workbook
 
 pytestmark = pytest.mark.com
 
@@ -80,6 +80,29 @@ def test_xlspy_reads_the_xlsb_thread_excel_wrote(tmp_path, excel):
         assert thread.replies[0].text == "XLSB reply"
     finally:
         loaded.close()
+
+
+def test_excel_reads_the_xlsb_thread_xlspy_wrote(tmp_path, open_workbook):
+    path = tmp_path / "threads.xlsb"
+    thread = ThreadedComment("Confirm the amount", "Jan", resolved=True)
+    thread.reply("Confirmed", "Ola")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            [["Amount"], [120]],
+            comments={"B1": Comment("classic", "Ann")},
+            threaded_comments={"A2": thread},
+        )
+
+    book = open_workbook(path)
+    cell = book.Worksheets("Data").Range("A2")
+    assert cell.CommentThreaded.Text() == "Confirm the amount"
+    assert cell.CommentThreaded.Author.Name == "Jan"
+    assert cell.CommentThreaded.Replies.Count == 1
+    assert cell.CommentThreaded.Replies(1).Text() == "Confirmed"
+    assert cell.CommentThreaded.Resolved is True
+    assert cell.Comment is None
+    assert book.Worksheets("Data").Range("B1").Comment.Text() == "classic"
 
 
 def test_xlspy_edits_the_xlsb_thread_excel_wrote_and_excel_reads_it_back(tmp_path, excel):

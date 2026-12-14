@@ -338,6 +338,7 @@ class XlsbWriter(
         self._next_cf_priority = 1
         self._xlsb_formula_context = None
         self._sheet_comments: dict[int, Any] = {}
+        self._sheet_threaded_comments: dict[int, Any] = {}
         self._sheet_link_rels: dict[int, Any] = {}
         self._workbook_protection = None
 
