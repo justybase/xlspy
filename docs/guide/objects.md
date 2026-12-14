@@ -548,9 +548,12 @@ pivot.data_fields[0].name = "Average Sales"
 workbook.save("report.xlsx")
 ```
 
-Adding or removing value fields and editing pivots with calculated or grouped
-fields raises `UnsupportedFeatureError` at save instead of writing a pivot
-Excel would repair.
+Adding or removing value fields works on the compact layouts (one row field,
+at most one column field, no hidden items); editing pivots with calculated or
+grouped fields raises `UnsupportedFeatureError` at save instead of writing a
+pivot Excel would repair. On wider layouts the report cells are refreshed
+from the stored row/column items, so totals follow the new aggregation
+without waiting for Excel to refresh the pivot.
 
 ## Comments and template metadata (XLSX/XLSM/XLSB)
 
