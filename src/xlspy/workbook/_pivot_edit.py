@@ -24,6 +24,7 @@ from xml.etree import ElementTree as ET
 
 from .._metadata import PKG_REL, element_bytes as _bytes
 from .._package_handle import PackageHandle
+from .._slicer_cleanup import prune_slicers, staged_adapter
 from .._xlsb_metadata import records as _xlsb_records, wide_string as _wide
 from .._xlsb_pivots import _XLSB_SUBTOTAL_CODES, _trailing_pair, pivot_layout_bin, pivot_location_payload
 from ..biff_utils import build_record as _build
@@ -66,6 +67,40 @@ def removed_pivots(sheet: Any) -> list[Any]:
     """The loaded pivots no longer on the sheet."""
     saved = getattr(sheet, "_saved_pivots", None) or []
     return [pivot for pivot in saved if not _pivot_contains(list(sheet._pivots), pivot)]
+
+
+def _forget_removed_slicers(
+    workbook: Any, pivot_names: set[str], cache_names: list[str], cache_parts: Any = ()
+) -> None:
+    """Drop removed pivots' slicers/timelines (and their cache defined names) from the model.
+
+    A slicer whose cache also drives a surviving pivot stays in both the
+    package and the model; only slicers whose cache was dropped go.
+    """
+    folded = {name.casefold() for name in pivot_names}
+    gone_parts = set(cache_parts)
+    gone_caches = {name.casefold() for name in cache_names}
+
+    def _gone(item: Any) -> bool:
+        if item.pivot_name.casefold() not in folded:
+            return False
+        part = getattr(item, "_cache_part", None)
+        return part is None or part in gone_parts or item.cache_name.casefold() in gone_caches
+
+    for sheet in workbook._sheets:
+        if getattr(sheet, "_pivot_slicers", None):
+            sheet._pivot_slicers[:] = [s for s in sheet._pivot_slicers if not _gone(s)]
+        if getattr(sheet, "_timelines", None):
+            sheet._timelines[:] = [t for t in sheet._timelines if not _gone(t)]
+    for name in cache_names:
+        try:
+            workbook.defined_names.remove(name)
+        except (KeyError, ValueError):
+            pass
+
+
+def _sheet_names(workbook: Any) -> list[str]:
+    return [getattr(sheet, "_original_title", None) or sheet.title for sheet in workbook._sheets]
 
 
 def _pivot_set_attr(tag: str, name: str, value: str | None) -> str:
@@ -795,6 +830,12 @@ def save_pivot_edits(workbook: Any, updater: Any) -> None:
         remaining = {
             pivot.cache_id for sheet in workbook._sheets for pivot in sheet._pivots if id(pivot) not in removed_ids
         }
+        # Slicers and timelines driven by a removed pivot go with it.
+        pruned = prune_slicers(
+            staged_adapter(package, _sheet_names(workbook)),
+            pivot_names=[pivot.name for pivot in removals],
+        )
+        _forget_removed_slicers(workbook, {pivot.name for pivot in removals}, pruned.cache_names, pruned.removed_parts)
         _remove_pivot_parts(package, removals, remaining)
     _patch_edited_pivots(package, workbook, edits, rerenders)
     package.commit()
@@ -888,13 +929,6 @@ def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str
     removals: list[tuple[Any, Any]] = []
     for sheet in workbook._sheets:
         for pivot in removed_pivots(sheet):
-            attached = any(s.pivot_name.casefold() == pivot.name.casefold() for s in sheet._pivot_slicers) or any(
-                t.pivot_name.casefold() == pivot.name.casefold() for t in sheet._timelines
-            )
-            if attached:
-                raise UnsupportedFeatureError(
-                    f"removing pivot {pivot.name!r} while its slicers or timelines remain is not supported yet"
-                )
             removals.append((sheet, pivot))
     if not removals:
         return {}
@@ -912,6 +946,14 @@ def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str
         target = node.get("Target")
         if target and node.get("TargetMode") != "External":
             rel_by_target[_resolve_part_target("xl/workbook.bin", target)] = node.get("Id") or ""
+    # Slicers and timelines driven by a removed pivot go with it.
+    pruned = prune_slicers(
+        staged_adapter(package, _sheet_names(workbook)),
+        pivot_names=[pivot.name for _sheet, pivot in removals],
+    )
+    _forget_removed_slicers(
+        workbook, {pivot.name for _sheet, pivot in removals}, pruned.cache_names, pruned.removed_parts
+    )
     for _sheet, pivot in removals:
         _drop_xlsb_pivot(package, pivot, remaining_caches)
     remaining_pairs = [

@@ -17,6 +17,7 @@ from xml.sax.saxutils import escape as _xml_escape, quoteattr
 
 from ._metadata import CT, MAIN, PKG_REL, REL, element_bytes as _xml, element_pattern, replace_element, tag_attributes
 from ._safe_xml import fromstring as safe_fromstring
+from ._slicer_cleanup import dict_adapter, prune_slicers
 from ._sheet_common import SHEET_STATES, check_sheet_state, next_sheet_part
 from ._xml_text import replace_or_add_xml_attribute, unescape_xml_text
 from .comments import rels_path as _part_rels_path
@@ -26,7 +27,6 @@ from .updater_utils import (
     rename_formula_sheet_references,
     renamed_chart_parts,
     sheet_has_pivots,
-    sheet_has_slicers,
 )
 
 if TYPE_CHECKING:
@@ -212,17 +212,50 @@ class XlsxSheetsMixin:
         if len(self._sheets) == 1:
             raise ValueError("a workbook must keep at least one sheet")
         package = self._package
-        # As for XLSB: slicers and pivots own workbook-level caches that would
-        # be left pointing at a removed sheet.
-        if sheet_has_slicers(package, path):
-            raise UnsupportedFeatureError(f"sheet {name!r} holds table slicers; removing it is not supported yet")
-        if sheet_has_pivots(package, path):
-            raise UnsupportedFeatureError(f"sheet {name!r} holds pivot tables; removing it is not supported yet")
+        # Pivots on the sheet go with it (caches too, unless shared); a pivot
+        # elsewhere that reads from this sheet blocks the removal, as in the
+        # loaded-model save.
+        from .pivot_reader import pivots_in_package, table_names_in_package
+
+        pivots_on_sheet: list = []
+        remaining_cache_ids: set[int] = set()
+        if any(part.startswith("xl/pivotTables/") and part.endswith(".xml") for part in package.names()):
+            removed_tables = table_names_in_package(package, path)
+            for other_path in self._sheets.values():
+                if other_path == path:
+                    continue
+                for other_pivot in pivots_in_package(package, other_path):
+                    by_sheet = other_pivot.source_sheet and other_pivot.source_sheet.casefold() == name.casefold()
+                    by_table = other_pivot.source_name and other_pivot.source_name.casefold() in removed_tables
+                    if by_sheet or by_table:
+                        raise UnsupportedFeatureError(
+                            f"sheet {name!r} is the source of pivot {other_pivot.name!r}; "
+                            "removing it is not supported yet"
+                        )
+                    remaining_cache_ids.add(other_pivot.cache_id)
+            if sheet_has_pivots(package, path):
+                pivots_on_sheet = pivots_in_package(package, path)
+                if not pivots_on_sheet:
+                    raise UnsupportedFeatureError(
+                        f"sheet {name!r} holds pivot tables; removing it is not supported yet"
+                    )
+        if pivots_on_sheet:
+            from .workbook._pivot_edit import drop_pivot_parts
+
+            drop_pivot_parts(self, pivots_on_sheet, remaining_cache_ids)
+
+        updates: dict[str, Any] = {}
+        removed: list[str] = []
+        # Table slicers and pivot slicers/timelines on the sheet go with it,
+        # and so do the workbook-level caches only they used.
+        adapter = dict_adapter(package, updates, removed, sheet_names=list(self._sheets))
+        prune_slicers(adapter, sheet_parts={path})
+        adapter.flush_types()
 
         current = list(self._sheets)
         removed_index = current.index(name)
         order = [sheet for sheet in current if sheet != name]
-        xml = self._workbook_xml()
+        xml = (updates.get("xl/workbook.xml") or self._workbook_xml().encode("utf-8")).decode("utf-8")
         xml, rid = _remove_sheet_entry(xml, name)
         xml = _strip_local_sheet_names(xml, removed_index)
         mapping = {old: order.index(sheet) for old, sheet in enumerate(current) if sheet != name}
@@ -233,22 +266,19 @@ class XlsxSheetsMixin:
         xml = _remap_active_and_first(xml, mapping, order, states, active)
 
         rels_path = "xl/_rels/workbook.xml.rels"
-        rels = safe_fromstring(package.get(rels_path))
+        rels = safe_fromstring(updates.get(rels_path) or package.get(rels_path))
         for node in list(rels):
             if rid is not None and node.get("Id") == rid:
                 rels.remove(node)
-        types = safe_fromstring(package.get("[Content_Types].xml"))
+        types = safe_fromstring(updates.get("[Content_Types].xml") or package.get("[Content_Types].xml"))
 
-        removed: list[str] = []
         skip = {_part_rels_path(path)}
         _drop_sheet_part_tree(package, path, removed, skip)
         _remove_part_overrides(types, removed)
 
-        updates: dict[str, Any] = {
-            "xl/workbook.xml": xml,
-            rels_path: _xml(rels),
-            "[Content_Types].xml": _xml(types),
-        }
+        updates["xl/workbook.xml"] = xml
+        updates[rels_path] = _xml(rels)
+        updates["[Content_Types].xml"] = _xml(types)
         self._recalculate(updates, removed)
         self._apply_parts(updates, removed)
         self._sheets = {sheet: self._sheets[sheet] for sheet in order}

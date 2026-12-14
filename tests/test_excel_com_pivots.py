@@ -543,6 +543,65 @@ def test_excel_refreshes_an_xlsb_pivot_over_bool_mixed_and_datetime_fields(
     assert actual[-1][-1] == pytest.approx(grand)
 
 
+_DATE_ROWS = [
+    ["Region", "OrderDate", "Sales"],
+    ["North", datetime.date(2024, 1, 5), 100],
+    ["South", datetime.date(2024, 2, 10), 50],
+    ["North", datetime.date(2024, 3, 15), 70],
+]
+
+
+def _write_date_book(path, writer):
+    table = ExcelTable("SalesTable", "A1:C4")
+    with writer(path) as w:
+        w.add_sheet("Data")
+        w.write_sheet(
+            _DATE_ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="OrderDate", values="Sales", location="A6", name="PivotExcel")],
+            pivot_slicers=[PivotSlicer("PivotExcel", "OrderDate", anchor="E2")],
+            timelines=[Timeline("PivotExcel", "OrderDate", anchor="E12", name="OrderDateTimeline")],
+        )
+        w.add_sheet("Plain")
+        w.write_sheet([["x"]])
+    return path
+
+
+@pytest.mark.parametrize(("writer", "extension"), WRITERS)
+def test_excel_opens_after_its_pivot_with_slicers_is_removed(tmp_path, excel, writer, extension):
+    path = _write_date_book(tmp_path / f"removed.{extension}", writer)
+    book = load_workbook(path)
+    try:
+        book["Data"].pivots.pop(0)
+        book.save(path)
+    finally:
+        book.close()
+    workbook = _open(excel, path)
+    try:
+        assert workbook.Worksheets("Data").PivotTables().Count == 0
+        assert workbook.SlicerCaches.Count == 0
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
+@pytest.mark.parametrize(("writer", "extension"), WRITERS)
+def test_excel_opens_after_a_sheet_with_slicers_is_removed(tmp_path, excel, writer, extension):
+    path = _write_date_book(tmp_path / f"sheet-removed.{extension}", writer)
+    book = load_workbook(path)
+    try:
+        book.remove(book["Data"])
+        book.save(path)
+    finally:
+        book.close()
+    workbook = _open(excel, path)
+    try:
+        assert workbook.Worksheets.Count == 1
+        assert workbook.SlicerCaches.Count == 0
+        assert workbook.Worksheets("Plain").PivotTables().Count == 0
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
 def test_excel_opens_the_workbook_after_its_pivot_is_removed(tmp_path, excel):
     path = tmp_path / "removed.xlsx"
     _write(path, {"rows": "Region", "values": "Sales"}, XlsxWriter)

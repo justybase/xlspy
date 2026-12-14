@@ -1,5 +1,6 @@
 """Editing pivot tables loaded from an XLSX workbook: read, patch, remove."""
 
+import datetime
 import io
 import zipfile
 
@@ -8,10 +9,14 @@ import pytest
 from xlspy import (
     ExcelReader,
     ExcelTable,
+    PivotSlicer,
     PivotTable,
     PivotValue,
+    Timeline,
     UnsupportedFeatureError,
+    XlsbUpdater,
     XlsbWriter,
+    XlsxUpdater,
     XlsxWriter,
     load_workbook,
 )
@@ -153,6 +158,187 @@ def test_removing_the_sheet_holding_a_pivot_removes_both(tmp_path):
     workbook = load_workbook(path)
     try:
         assert workbook.sheetnames == ["Data"]
+    finally:
+        workbook.close()
+
+
+SLICER_ROWS = [
+    ["Region", "OrderDate", "Sales"],
+    ["North", datetime.date(2024, 1, 5), 100],
+    ["South", datetime.date(2024, 2, 10), 50],
+    ["North", datetime.date(2024, 3, 15), 70],
+]
+
+
+def _slicer_book(path, writer):
+    table = ExcelTable("SalesTable", "A1:C4")
+    with writer(path) as w:
+        w.add_sheet("Data")
+        w.write_sheet(
+            SLICER_ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="OrderDate", values="Sales", location="A6", name="PivotExcel")],
+            pivot_slicers=[PivotSlicer("PivotExcel", "OrderDate", anchor="E2")],
+            timelines=[Timeline("PivotExcel", "OrderDate", anchor="E12", name="OrderDateTimeline")],
+        )
+        w.add_sheet("Plain")
+        w.write_sheet([["x"]])
+    return path
+
+
+def _assert_package_consistent(path):
+    import posixpath
+    import re
+
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        for name in names:
+            if not name.endswith(".rels"):
+                continue
+            source = name.replace("_rels/", "")[: -len(".rels")]
+            for target in re.findall(r'Target="([^"]+)"', archive.read(name).decode()):
+                if target.startswith(("http", "#")):
+                    continue
+                resolved = (
+                    target.lstrip("/")
+                    if target.startswith("/")
+                    else posixpath.normpath(posixpath.join(posixpath.dirname(source), target))
+                )
+                assert resolved in names, f"{name} points at missing {resolved}"
+        overrides = re.findall(r'PartName="([^"]+)"', archive.read("[Content_Types].xml").decode())
+        for override in overrides:
+            assert override.lstrip("/") in names, f"override without part {override}"
+
+
+def _lifecycle_leftovers(path):
+    with zipfile.ZipFile(path) as archive:
+        return [name for name in archive.namelist() if "slicer" in name or "timeline" in name or "pivot" in name]
+
+
+@pytest.mark.parametrize(("writer", "extension"), [(XlsxWriter, "xlsx"), (XlsbWriter, "xlsb")])
+def test_removing_a_pivot_removes_its_slicers_and_timelines(tmp_path, writer, extension):
+    path = _slicer_book(tmp_path / f"book.{extension}", writer)
+    workbook = load_workbook(path)
+    try:
+        workbook["Data"].pivots.pop(0)
+        workbook.save(path)
+        assert workbook["Data"].pivot_slicers == []
+        assert workbook["Data"].timelines == []
+    finally:
+        workbook.close()
+    assert _lifecycle_leftovers(path) == []
+    _assert_package_consistent(path)
+    with zipfile.ZipFile(path) as archive:
+        workbook_part = "xl/workbook.xml" if extension == "xlsx" else "xl/workbook.bin"
+        blob = archive.read(workbook_part)
+        assert b"Slicer_OrderDate" not in blob
+        assert b"Timeline_OrderDate" not in blob
+    workbook = load_workbook(path)
+    try:
+        assert workbook["Data"].pivots == []
+        assert workbook["Data"].pivot_slicers == []
+        assert workbook["Data"].timelines == []
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize(("writer", "extension"), [(XlsxWriter, "xlsx"), (XlsbWriter, "xlsb")])
+def test_removing_a_sheet_removes_its_pivots_slicers_and_timelines(tmp_path, writer, extension):
+    path = _slicer_book(tmp_path / f"book.{extension}", writer)
+    workbook = load_workbook(path)
+    try:
+        workbook.remove(workbook["Data"])
+        workbook.save(path)
+    finally:
+        workbook.close()
+    assert _lifecycle_leftovers(path) == []
+    _assert_package_consistent(path)
+    workbook = load_workbook(path)
+    try:
+        assert workbook.sheetnames == ["Plain"]
+    finally:
+        workbook.close()
+
+
+@pytest.mark.parametrize(
+    ("writer", "updater", "extension"), [(XlsxWriter, XlsxUpdater, "xlsx"), (XlsbWriter, XlsbUpdater, "xlsb")]
+)
+def test_updater_removing_a_sheet_removes_its_pivots_and_slicers(tmp_path, writer, updater, extension):
+    path = _slicer_book(tmp_path / f"book.{extension}", writer)
+    out = tmp_path / f"out.{extension}"
+    with updater(path) as upd:
+        upd.remove_sheet("Data")
+        upd.save(out)
+    assert _lifecycle_leftovers(out) == []
+    _assert_package_consistent(out)
+
+
+@pytest.mark.parametrize(
+    ("writer", "updater", "extension"), [(XlsxWriter, XlsxUpdater, "xlsx"), (XlsbWriter, XlsbUpdater, "xlsb")]
+)
+def test_updater_removing_a_source_sheet_is_refused(tmp_path, writer, updater, extension):
+    path = tmp_path / f"source.{extension}"
+    table = ExcelTable("SalesTable", "A1:C4")
+    with writer(path) as w:
+        w.add_sheet("Data")
+        w.write_sheet(
+            SLICER_ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A3", sheet="Summary")],
+        )
+        w.add_sheet("Summary")
+        w.write_sheet([])
+    with updater(path) as upd:
+        with pytest.raises(UnsupportedFeatureError, match="source of pivot"):
+            upd.remove_sheet("Data")
+        assert upd.get_sheet_names() == ["Data", "Summary"]
+
+
+def test_a_slicer_cache_shared_with_another_pivot_survives(tmp_path):
+    # Hand-edit the slicer cache so it also drives PivotOther (as Excel does
+    # when one slicer filters two pivots over the same cache).
+    path = tmp_path / "shared.xlsx"
+    table = ExcelTable("SalesTable", "A1:C4")
+    with XlsxWriter(path) as w:
+        w.add_sheet("Data")
+        w.write_sheet(
+            SLICER_ROWS,
+            tables=[table],
+            pivots=[
+                PivotTable(source=table, rows="OrderDate", values="Sales", location="A6", name="PivotExcel"),
+                PivotTable(source=table, rows="Region", values="Sales", location="A12", name="PivotOther"),
+            ],
+            pivot_slicers=[PivotSlicer("PivotExcel", "OrderDate", anchor="E2")],
+        )
+    with zipfile.ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    cache = parts["xl/slicerCaches/slicerCache1.xml"].decode()
+    cache = cache.replace(
+        'name="PivotExcel"/></pivotTables>',
+        'name="PivotExcel"/><pivotTable tabId="1" name="PivotOther"/></pivotTables>',
+    )
+    parts["xl/slicerCaches/slicerCache1.xml"] = cache.encode()
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+
+    workbook = load_workbook(path)
+    try:
+        data_sheet = workbook["Data"]
+        data_sheet.pivots[:] = [p for p in data_sheet.pivots if p.name != "PivotExcel"]
+        workbook.save(path)
+        assert len(workbook["Data"].pivot_slicers) == 1
+    finally:
+        workbook.close()
+    _assert_package_consistent(path)
+    with zipfile.ZipFile(path) as archive:
+        cache_after = archive.read("xl/slicerCaches/slicerCache1.xml").decode()
+    assert "PivotOther" in cache_after
+    assert "PivotExcel" not in cache_after
+    workbook = load_workbook(path)
+    try:
+        assert [p.name for p in workbook["Data"].pivots] == ["PivotOther"]
+        assert len(workbook["Data"].pivot_slicers) == 1
     finally:
         workbook.close()
 

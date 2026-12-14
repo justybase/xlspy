@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import re
-
-import pytest
+import zipfile
 
 from xlspy import (
     Chart,
@@ -14,7 +13,6 @@ from xlspy import (
     Formula,
     Slicer,
     SparklineGroup,
-    UnsupportedFeatureError,
     Workbook,
     XlsxUpdater,
     XlsxWriter,
@@ -270,7 +268,7 @@ def test_rename_chartsheet_keeps_it_a_chartsheet(tmp_path):
         reopened.close()
 
 
-def test_remove_sheet_refuses_a_sheet_with_a_slicer(tmp_path):
+def test_remove_sheet_with_a_slicer_removes_it(tmp_path):
     path = tmp_path / "slicer.xlsx"
     with XlsxWriter(path) as writer:
         writer.add_sheet("Data")
@@ -284,11 +282,15 @@ def test_remove_sheet_refuses_a_sheet_with_a_slicer(tmp_path):
 
     updater = XlsxUpdater(path)
     try:
-        with pytest.raises(UnsupportedFeatureError):
-            updater.remove_sheet("Data")
-        assert updater.get_sheet_names() == ["Data", "Other"]
+        updater.remove_sheet("Data")
+        assert updater.get_sheet_names() == ["Other"]
+        out = tmp_path / "removed.xlsx"
+        updater.save(out)
     finally:
         updater.close()
+    with zipfile.ZipFile(out) as archive:
+        assert not [name for name in archive.namelist() if "slicer" in name]
+        assert b"Slicer_Region" not in archive.read("xl/workbook.xml")
 
 
 def test_remove_chartsheet_drops_its_parts(tmp_path):

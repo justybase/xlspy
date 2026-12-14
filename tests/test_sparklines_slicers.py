@@ -310,17 +310,23 @@ def test_renaming_a_loaded_sheet_updates_sparkline_formulas(tmp_path):
     assert formulas == ["Dashboard!B2:D2"]
 
 
-def test_removing_a_sheet_with_slicers_is_refused_before_writing(tmp_path):
+def test_removing_a_sheet_with_slicers_removes_them(tmp_path):
     from xlspy.workbook import load_workbook
 
     source = _two_sheet_file(tmp_path / "two.xlsx")
     workbook = load_workbook(source)
     workbook.remove(workbook.worksheets[1])
     out = tmp_path / "removed.xlsx"
-    with pytest.raises(NotImplementedError, match="table slicers"):
-        workbook.save(out)
+    workbook.save(out)
     workbook.close()
-    assert not out.exists()
+    parts = _parts(out)
+    assert not [name for name in parts if "slicer" in name]
+    assert "Slicer_Region" not in parts["xl/workbook.xml"]
+    reopened = load_workbook(out)
+    try:
+        assert reopened.sheetnames == ["Sheet1"]
+    finally:
+        reopened.close()
 
 
 def test_loaded_workbook_round_trip_keeps_sparklines_and_slicers(tmp_path):

@@ -24,14 +24,19 @@ from ._safe_xml import fromstring as safe_fromstring
 from ._metadata import CT, PKG_REL, REL, element_bytes as _xml
 from ._sheet_common import STATE_CODES, STATE_NAMES, check_sheet_state, next_sheet_part
 from ._xlsb_formulas import SUP_SELF, FormulaContext, parsed_formula
+from ._slicer_cleanup import dict_adapter, prune_slicers
 from ._xlsb_metadata import read_wide, records, wide_string
+from ._xlsb_pivots import decode_pivot_cache, decode_pivot_table
+from ._xlsb_table_part import table_catalog
 from .biff_utils import build_record
+from .comments import rels_path as _part_rels_path
+from .comments import resolve_part as _resolve_target
+from .pivots import LoadedPivotTable
 from .refs import check_sheet_name
 from .updater_utils import (
     rename_formula_sheet_references,
     renamed_chart_parts,
     sheet_has_pivots,
-    sheet_has_slicers,
 )
 
 if TYPE_CHECKING:
@@ -87,6 +92,55 @@ def _bundles(workbook: bytes) -> list[_Entry]:
             name, _ = read_wide(payload, offset)
             entries.append(_Entry(len(entries), state, tab_id, rid, name))
     return entries
+
+
+def _rels_rows(package: Any, part: str) -> list[tuple[str, str]]:
+    """``(resolved target, type)`` of a part's relationships."""
+    path = _part_rels_path(part)
+    if not package.has(path):
+        return []
+    rows = []
+    for node in safe_fromstring(package.get(path)):
+        target = node.get("Target")
+        if target and node.get("TargetMode") != "External":
+            rows.append((_resolve_target(part, target), node.get("Type", "")))
+    return rows
+
+
+def _xlsb_pivots_on_sheet(package: Any, sheet_path: str) -> list[LoadedPivotTable]:
+    """The pivot tables related from a worksheet part, with their cache facts."""
+    pivots: list[LoadedPivotTable] = []
+    for part, kind in _rels_rows(package, sheet_path):
+        if kind.rsplit("/", 1)[-1] != "pivotTable" or not part.endswith(".bin") or not package.has(part):
+            continue
+        facts = decode_pivot_table(package.get(part))
+        cache_part = next(
+            (t for t, k in _rels_rows(package, part) if k.rsplit("/", 1)[-1] == "pivotCacheDefinition"),
+            None,
+        )
+        source_name = source_sheet = source_ref = None
+        records_part = None
+        if cache_part and package.has(cache_part):
+            _names, source_name, source_sheet, source_ref, _shared = decode_pivot_cache(package.get(cache_part))
+            records_part = next(
+                (t for t, k in _rels_rows(package, cache_part) if k.rsplit("/", 1)[-1] == "pivotCacheRecords"),
+                None,
+            )
+        pivots.append(
+            LoadedPivotTable(
+                name=str(facts["name"]),
+                cache_id=int(facts["cache_id"]),
+                location=str(facts["location"]),
+                source_name=source_name,
+                source_sheet=source_sheet,
+                source_ref=source_ref,
+                _part=part,
+                _cache_part=cache_part,
+                _records_part=records_part,
+                _sheet_part=sheet_path,
+            )
+        )
+    return pivots
 
 
 def _next_id(taken: Collection[str | None], prefix: str) -> str:
@@ -173,31 +227,85 @@ class XlsbSheetsMixin:
         if len(self._sheets) == 1:
             raise ValueError("a workbook must keep at least one sheet")
 
-        # As for XLSX: the slicer caches would be left pointing at a removed table.
-        if sheet_has_slicers(self._package, path):
-            raise UnsupportedFeatureError(f"sheet {name!r} holds table slicers; removing it is not supported yet")
-        # And a pivot table, its cache and the workbook's cache list would be left dangling.
-        if sheet_has_pivots(self._package, path):
+        package = self._package
+        # Pivots on the sheet go with it (caches too, unless shared); a pivot
+        # elsewhere that reads from this sheet blocks the removal.
+        pivots_on_sheet = _xlsb_pivots_on_sheet(package, path)
+        removed_tables = {
+            table_name.casefold()
+            for table_name, _columns, owner in table_catalog(
+                package.names(),
+                lambda part: package.get(part) if package.has(part) else None,
+                sheets=self._sheets,
+            ).values()
+            if owner is not None and owner.casefold() == name.casefold()
+        }
+        remaining_caches: dict[int, str] = {}
+        for other_path in self._sheets.values():
+            if other_path == path:
+                continue
+            for other_pivot in _xlsb_pivots_on_sheet(package, other_path):
+                by_sheet = other_pivot.source_sheet and other_pivot.source_sheet.casefold() == name.casefold()
+                by_table = other_pivot.source_name and other_pivot.source_name.casefold() in removed_tables
+                if by_sheet or by_table:
+                    raise UnsupportedFeatureError(
+                        f"sheet {name!r} is the source of pivot {other_pivot.name!r}; removing it is not supported yet"
+                    )
+                if other_pivot._cache_part:
+                    remaining_caches[other_pivot.cache_id] = other_pivot._cache_part
+        if sheet_has_pivots(package, path) and not pivots_on_sheet:
             raise UnsupportedFeatureError(f"sheet {name!r} holds pivot tables; removing it is not supported yet")
-        workbook = self._package.get("xl/workbook.bin")
+
+        parts: dict[str, Any] = {}
+        dropped: list[str] = []
+        if pivots_on_sheet:
+            from .workbook._objects import _Package, _resolve_part_target
+            from .workbook._pivot_edit import _drop_xlsb_pivot, _rewrite_xlsb_pivot_cache_ids
+
+            staged = _Package(self)
+            rel_by_target: dict[str, str] = {}
+            for node in staged.rels("xl/workbook.bin"):
+                target = node.get("Target")
+                if target and node.get("TargetMode") != "External":
+                    rel_by_target[_resolve_part_target("xl/workbook.bin", target)] = node.get("Id") or ""
+            for pivot in pivots_on_sheet:
+                _drop_xlsb_pivot(staged, pivot, remaining_caches)
+            remaining_pairs = [
+                (cache_id, rel_by_target[part]) for cache_id, part in remaining_caches.items() if part in rel_by_target
+            ]
+            staged.set(
+                "xl/workbook.bin",
+                _rewrite_xlsb_pivot_cache_ids(staged.require("xl/workbook.bin"), remaining_pairs),
+            )
+            staged.commit()
+
+        # Table slicers and pivot slicers/timelines on the sheet go with it,
+        # and so do the workbook-level caches only they used.
+        adapter = dict_adapter(package, parts, dropped, sheet_names=list(self._sheets))
+        prune_slicers(adapter, sheet_parts={path})
+        adapter.flush_types()
+
+        workbook = parts.get("xl/workbook.bin") or package.get("xl/workbook.bin")
         entries = _bundles(workbook)
         removed = next(entry for entry in entries if entry.name == name)
         entries.remove(removed)
 
         rels_path = "xl/_rels/workbook.bin.rels"
-        rels = safe_fromstring(self._package.get(rels_path))
+        rels = safe_fromstring(parts.get(rels_path) or package.get(rels_path))
         for node in list(rels):
             if node.get("Id") == removed.rid:
                 rels.remove(node)
-        types = safe_fromstring(self._package.get("[Content_Types].xml"))
+        types = safe_fromstring(parts.get("[Content_Types].xml") or package.get("[Content_Types].xml"))
         for node in list(types):
             if node.get("PartName") == "/" + path:
                 types.remove(node)
-        parts = {rels_path: _xml(rels), "[Content_Types].xml": _xml(types)}
+        parts[rels_path] = _xml(rels)
+        parts["[Content_Types].xml"] = _xml(types)
         parts["xl/workbook.bin"] = self._rewrite_sheet_list(workbook, entries, parts)
-        dropped = [path]
+        if path not in dropped:
+            dropped.append(path)
         sheet_rels = posixpath.join(posixpath.dirname(path), "_rels", posixpath.basename(path) + ".rels")
-        if self._package.has(sheet_rels):
+        if package.has(sheet_rels) and sheet_rels not in dropped:
             dropped.append(sheet_rels)
         removed_parts: list[str] = []
         self._invalidate_calculation(parts, removed_parts)

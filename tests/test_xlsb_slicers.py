@@ -193,7 +193,7 @@ def test_loaded_workbook_keeps_the_slicers_on_save(tmp_path):
     assert 0x439 in sheet_ids
 
 
-def test_removing_a_sheet_with_slicers_is_refused(tmp_path):
+def test_removing_a_sheet_with_slicers_removes_them(tmp_path):
     source = tmp_path / "two.xlsb"
     with XlsbWriter(source) as writer:
         writer.add_sheet("Plain")
@@ -203,11 +203,13 @@ def test_removing_a_sheet_with_slicers_is_refused(tmp_path):
     workbook = load_workbook(source)
     try:
         workbook.remove(workbook.worksheets[1])
-        with pytest.raises(NotImplementedError, match="table slicers"):
-            workbook.save(tmp_path / "removed.xlsb")
+        workbook.save(tmp_path / "removed.xlsb")
     finally:
         workbook.close()
-    assert not (tmp_path / "removed.xlsb").exists()
+    with zipfile.ZipFile(tmp_path / "removed.xlsb") as archive:
+        names = archive.namelist()
+        assert not [name for name in names if "slicer" in name]
+        assert b"Slicer_Region" not in archive.read("xl/workbook.bin")
 
 
 @pytest.mark.com

@@ -586,17 +586,12 @@ def test_removing_a_loaded_sheet_with_a_pivot(tmp_path, writer, extension):
     try:
         book.remove(book["Data"])
         out = tmp_path / f"removed.{extension}"
-        if extension == "xlsx":
-            # The pivot goes with its sheet, cache parts included.
-            book.save(out)
-            with zipfile.ZipFile(out) as archive:
-                names = archive.namelist()
-            assert not [name for name in names if "pivot" in name]
-            assert not [name for name in names if name.endswith("worksheets/sheet1.xml")]
-        else:
-            with pytest.raises(NotImplementedError, match="pivot"):
-                book.save(out)
-            assert not out.exists()
+        # The pivot goes with its sheet, cache parts included (both formats).
+        book.save(out)
+        with zipfile.ZipFile(out) as archive:
+            names = archive.namelist()
+        assert not [name for name in names if "pivot" in name]
+        assert not [name for name in names if name.endswith("worksheets/sheet1.xml")]
     finally:
         book.close()
 

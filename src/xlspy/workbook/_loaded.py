@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from .._package_handle import PackageHandle
 from ..comments import rels_path
-from ..updater_utils import sheet_has_pivots, sheet_has_slicers
+from ..updater_utils import sheet_has_pivots
 from ._coords import _in_sheet_order
 
 from ..exceptions import UnsupportedFeatureError
@@ -44,7 +44,14 @@ from ..formulas import ArrayFormula, DataTableFormula, Formula
 from ..ignored_errors import ignored_errors_xml, snapshot as ignored_errors_snapshot
 from ._drawings import check_removals, remove_drawing_objects, save_chart_edits
 from ..pivot_reader import pivots_in_package, table_names_in_package
-from ._pivot_edit import check_pivot_edits, drop_pivot_parts, renamed_pivot_parts, save_pivot_edits
+from .._slicer_cleanup import prune_slicers, staged_adapter
+from ._pivot_edit import (
+    _forget_removed_slicers,
+    check_pivot_edits,
+    drop_pivot_parts,
+    renamed_pivot_parts,
+    save_pivot_edits,
+)
 from ._objects import (
     add_objects,
     check_object_rewrites,
@@ -1032,16 +1039,13 @@ def remove_sheet(updater: Any, workbook: Workbook, name: str) -> None:
     path = handle.sheets.get(name)
     if path is None:
         raise KeyError(f"Worksheet not found: {name}")
-    # A slicer's cache lives in the workbook, outside the sheet: removing the sheet would
-    # leave the cache pointing at a table that no longer exists, which Excel repairs away.
-    if sheet_has_slicers(package, path):
-        raise UnsupportedFeatureError(f"sheet {name!r} holds table slicers; removing it is not supported yet")
     # Pivots on the sheet go with it (their caches too, unless another pivot
     # shares one); a pivot elsewhere that reads from this sheet blocks removal.
     # The second case must be checked even when this sheet holds no pivot.
+    pivots_on_sheet: list = []
+    remaining_cache_ids: set[int] = set()
     if any(part.startswith("xl/pivotTables/") and part.endswith(".xml") for part in package.names()):
         removed_tables = table_names_in_package(package, path)
-        remaining_cache_ids: set[int] = set()
         for other_path in handle.sheets.values():
             if other_path == path:
                 continue
@@ -1057,7 +1061,13 @@ def remove_sheet(updater: Any, workbook: Workbook, name: str) -> None:
             pivots_on_sheet = pivots_in_package(package, path)
             if not pivots_on_sheet:
                 raise UnsupportedFeatureError(f"sheet {name!r} holds pivot tables; removing it is not supported yet")
-            drop_pivot_parts(updater, pivots_on_sheet, remaining_cache_ids)
+    # Slicers and timelines on the sheet (table and pivot ones alike) go with
+    # it, and so do the workbook-level caches only they used.
+    pruned = prune_slicers(staged_adapter(package, list(handle.sheets)), sheet_parts={path})
+    if pruned.cache_names:
+        _forget_removed_slicers(workbook, set(), pruned.cache_names)
+    if pivots_on_sheet:
+        drop_pivot_parts(updater, pivots_on_sheet, remaining_cache_ids)
     workbook_path = "xl/workbook.xml"
     workbook_xml = package.get(workbook_path).decode("utf-8")
     workbook_xml, rid = _remove_sheet_node(workbook_xml, name)
