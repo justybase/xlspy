@@ -582,6 +582,15 @@ pivot Excel would repair. On wider layouts the report cells are refreshed
 from the stored row/column items, so totals follow the new aggregation
 without waiting for Excel to refresh the pivot.
 
+The sheet's loaded pivot slicers (`ws.pivot_slicers`) and timelines
+(`ws.timelines`) are editable the same way, in XLSX and XLSB alike: set a
+slicer's `selected_items` (shared-cache indexes), `name` or `caption`, or a
+timeline's `start`/`end`, `name` or `caption`, then save. Removing the
+object from its list deletes it and its cache at save. Changing which
+cache, field or pivot it belongs to, selecting an item that does not exist,
+or appending a hand-made slicer/timeline raises at save instead of writing
+a file Excel would repair.
+
 ## Comments and template metadata (XLSX/XLSM/XLSB)
 
 Classic Excel notes are available through `Comment`. These are the notes with

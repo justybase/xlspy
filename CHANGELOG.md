@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-14
+
+### Added
+
+- Loaded pivot slicers and timelines are editable, in XLSX and XLSB alike:
+  a slicer's `selected_items`, `name` and `caption` and a timeline's
+  `start`/`end` bounds, `name` and `caption` are patched into their parts
+  (selection omitted-flagged in XLSX items and flagged in the XLSB item
+  records, as Excel writes them) at save, and removing the object from
+  `ws.pivot_slicers`/`ws.timelines` deletes it with its cache. The loaded
+  models carry their `caption` now and are mutable dataclasses.
+  Changing the cache, field or pivot an object belongs to, selecting a
+  nonexistent item, or appending a hand-made slicer/timeline to a loaded
+  workbook is refused before anything is written.
+
 ## [1.2.0] - 2026-12-14
 
 ### Added

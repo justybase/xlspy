@@ -227,8 +227,11 @@ including adding or removing value fields on the compact layouts — are saved
 by patching the binary pivot definition (regenerating its location and
 field sections when the value fields change) and refreshing its report
 cells. The sheet's pivot slicers and timelines are read into
-`ws.pivot_slicers` and `ws.timelines` in both formats and kept when the
-workbook is saved untouched. Removing a pivot removes its slicers and
+`ws.pivot_slicers` and `ws.timelines` in both formats: editing a slicer's
+`selected_items`, `name` or `caption`, a timeline's `start`/`end`, `name`
+or `caption`, or removing the object from its list, is saved when the
+workbook is saved (changing the cache, field or pivot it belongs to is
+refused). Removing a pivot removes its slicers and
 timelines with it (their caches too, unless another pivot still uses one),
 and removing its sheet takes its pivots, table slicers and timelines the
 same way.

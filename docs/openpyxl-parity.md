@@ -275,6 +275,13 @@ Usability gap fixes, each covered by `tests/test_openpyxl_model_parity.py`:
   timeline parts are XML in both) and read back into the model as
   `ws.pivot_slicers` / `ws.timelines`.
 
+**Loaded slicer editing — 1.3.0**
+- Loaded pivot slicers and timelines are editable in both formats: a
+  slicer's selection, name and caption and a timeline's bounds, name and
+  caption are patched into their parts at save, and removing the object
+  from `ws.pivot_slicers`/`ws.timelines` deletes it with its cache.
+  Changing the cache, field or pivot they belong to is refused.
+
 **Long tail**
 - Ignored errors and pivot tables are supported; external links are read-only.
   OLE/controls, phonetics, sheet backgrounds, and custom/built-in table styles
