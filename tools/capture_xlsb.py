@@ -174,7 +174,14 @@ XL_SUM, XL_COUNT, XL_AVERAGE, XL_MAX, XL_MIN = -4157, -4112, -4106, -4136, -4139
 
 
 def _pivot_variant(
-    *, rows=("Region",), columns=(), filters=(), values=(("Sales", XL_SUM),), location="A3", number_format=None
+    *,
+    rows=("Region",),
+    columns=(),
+    filters=(),
+    values=(("Sales", XL_SUM),),
+    location="A3",
+    number_format=None,
+    table_rows=None,
 ):
     return {
         "rows": rows,
@@ -183,11 +190,118 @@ def _pivot_variant(
         "values": values,
         "location": location,
         "number_format": number_format,
+        "table_rows": table_rows,
     }
 
 
+import datetime as _datetime
+
+_BOOL_ROWS = [
+    ("Region", "Flag", "Sales"),
+    ("North", True, 10),
+    ("North", False, 20),
+    ("South", True, 30),
+    ("South", False, 40),
+]
+_NAN_ROWS = [
+    ("Region", "Score", "Sales"),
+    ("North", 1.5, 10),
+    ("North", float("nan"), 20),
+    ("South", 2.5, 30),
+    ("South", float("nan"), 40),
+]
+_INF_ROWS = [
+    ("Region", "Score", "Sales"),
+    ("North", 1.5, 10),
+    ("North", float("inf"), 20),
+    ("South", 2.5, 30),
+]
+_MIXED_ROWS = [
+    ("Region", "Mix", "Sales"),
+    ("North", 1, 10),
+    ("North", "two", 20),
+    ("South", 3, 30),
+    ("South", "four", 40),
+    ("South", None, 50),
+]
+_MIXED_BOOL_TEXT_ROWS = [
+    ("Region", "Mix", "Sales"),
+    ("North", True, 10),
+    ("North", "yes", 20),
+    ("South", False, 30),
+]
+_DATETIME_ROWS = [
+    ("Region", "When", "Sales"),
+    ("North", _datetime.datetime(2024, 1, 1, 13, 30, 15), 10),
+    ("North", _datetime.datetime(2024, 1, 2, 0, 0, 0), 20),
+    ("South", _datetime.date(2024, 1, 3), 30),
+]
+_BOOL_NUMBER_ROWS = [
+    ("Region", "Mix", "Sales"),
+    ("North", True, 10),
+    ("North", 5, 20),
+    ("South", False, 30),
+    ("South", 7, 40),
+]
+_BOOL_BLANK_ROWS = [
+    ("Region", "Flag", "Sales"),
+    ("North", True, 10),
+    ("North", None, 20),
+    ("South", False, 30),
+]
+_DATE_BLANK_ROWS = [
+    ("Region", "When", "Sales"),
+    ("North", _datetime.date(2024, 1, 1), 10),
+    ("North", None, 20),
+    ("South", _datetime.date(2024, 1, 3), 30),
+]
+_DATE_NUMBER_ROWS = [
+    ("Region", "Mix", "Sales"),
+    ("North", _datetime.date(2024, 1, 1), 10),
+    ("North", 5, 20),
+    ("South", _datetime.date(2024, 1, 3), 30),
+]
+_NAN_TEXT_ROWS = [
+    ("Region", "Mix", "Sales"),
+    ("North", float("nan"), 10),
+    ("North", "text", 20),
+    ("South", 2.5, 30),
+]
+_NUMBER_BLANK_ROWS = [
+    ("Region", "Score", "Sales"),
+    ("North", 1.5, 10),
+    ("North", None, 20),
+    ("South", 2.5, 30),
+]
+_DATE_TEXT_ROWS = [
+    ("Region", "When", "Sales"),
+    ("North", _datetime.date(2024, 1, 1), 10),
+    ("North", "later", 20),
+    ("South", _datetime.date(2024, 1, 3), 30),
+]
+
 PIVOT_VARIANTS = {
     "pivot_base": _pivot_variant(),
+    "pivot_bool_row": _pivot_variant(rows=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_ROWS),
+    "pivot_bool_column": _pivot_variant(
+        rows=("Region",), columns=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_ROWS
+    ),
+    "pivot_bool_value": _pivot_variant(rows=("Region",), values=(("Flag", XL_COUNT),), table_rows=_BOOL_ROWS),
+    "pivot_nan_row": _pivot_variant(rows=("Score",), values=(("Sales", XL_SUM),), table_rows=_NAN_ROWS),
+    "pivot_inf_row": _pivot_variant(rows=("Score",), values=(("Sales", XL_SUM),), table_rows=_INF_ROWS),
+    "pivot_mixed_row": _pivot_variant(rows=("Mix",), values=(("Sales", XL_SUM),), table_rows=_MIXED_ROWS),
+    "pivot_mixed_bool_text": _pivot_variant(
+        rows=("Mix",), values=(("Sales", XL_SUM),), table_rows=_MIXED_BOOL_TEXT_ROWS
+    ),
+    "pivot_mixed_value": _pivot_variant(rows=("Region",), values=(("Mix", XL_COUNT),), table_rows=_MIXED_ROWS),
+    "pivot_datetime_time": _pivot_variant(rows=("When",), values=(("Sales", XL_SUM),), table_rows=_DATETIME_ROWS),
+    "pivot_date_text": _pivot_variant(rows=("When",), values=(("Sales", XL_SUM),), table_rows=_DATE_TEXT_ROWS),
+    "pivot_bool_number": _pivot_variant(rows=("Mix",), values=(("Sales", XL_SUM),), table_rows=_BOOL_NUMBER_ROWS),
+    "pivot_bool_blank": _pivot_variant(rows=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_BLANK_ROWS),
+    "pivot_date_blank": _pivot_variant(rows=("When",), values=(("Sales", XL_SUM),), table_rows=_DATE_BLANK_ROWS),
+    "pivot_date_number": _pivot_variant(rows=("Mix",), values=(("Sales", XL_SUM),), table_rows=_DATE_NUMBER_ROWS),
+    "pivot_nan_text": _pivot_variant(rows=("Mix",), values=(("Sales", XL_SUM),), table_rows=_NAN_TEXT_ROWS),
+    "pivot_number_blank": _pivot_variant(rows=("Score",), values=(("Sales", XL_SUM),), table_rows=_NUMBER_BLANK_ROWS),
     "pivot_column": _pivot_variant(columns=("Quarter",)),
     "pivot_text_column": _pivot_variant(columns=("Product",)),
     "pivot_two_values": _pivot_variant(values=(("Sales", XL_SUM), ("Units", XL_SUM))),
@@ -212,10 +326,16 @@ def build_pivot(excel, out_dir, name, spec):
     try:
         data = book.Worksheets(1)
         data.Name = "Data"
-        for row, values in enumerate(PIVOT_ROWS, start=1):
+        table_rows = spec.get("table_rows") or PIVOT_ROWS
+        for row, values in enumerate(table_rows, start=1):
             for column, value in enumerate(values, start=1):
-                data.Cells(row, column).Value = value
-        data.ListObjects.Add(1, data.Range("A1:E9"), None, 1).Name = "SalesTable"
+                if value is not None:
+                    if isinstance(value, _datetime.date) and not isinstance(value, _datetime.datetime):
+                        value = _datetime.datetime.combine(value, _datetime.time.min)
+                    data.Cells(row, column).Value = value
+        last_row = len(table_rows)
+        last_col = len(table_rows[0])
+        data.ListObjects.Add(1, data.Range(f"A1:{chr(64 + last_col)}{last_row}"), None, 1).Name = "SalesTable"
         summary = book.Worksheets.Add(After=data)
         summary.Name = "Summary"
         cache = book.PivotCaches().Create(1, "SalesTable")

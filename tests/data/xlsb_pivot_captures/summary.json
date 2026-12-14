@@ -1,0 +1,370 @@
+{
+ "pivot_bool_row": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Flag",
+   "flags": "0x040b",
+   "items": [
+    {
+     "record": "0x16",
+     "payload": "01"
+    },
+    {
+     "record": "0x16",
+     "payload": "00"
+    }
+   ],
+   "count": 2,
+   "range_hex": ""
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000004440"
+  }
+ ],
+ "pivot_bool_number": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Mix",
+   "flags": "0x05eb",
+   "items": [
+    {
+     "record": "0x16",
+     "payload": "01"
+    },
+    {
+     "record": "0x15",
+     "payload": "0000000000001440"
+    },
+    {
+     "record": "0x16",
+     "payload": "00"
+    },
+    {
+     "record": "0x15",
+     "payload": "0000000000001c40"
+    }
+   ],
+   "count": 4,
+   "range_hex": "00000000000014400000000000001c40"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000004440"
+  }
+ ],
+ "pivot_nan_row": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Score",
+   "flags": "0x056b",
+   "items": [
+    {
+     "record": "0x15",
+     "payload": "000000000000f83f"
+    },
+    {
+     "record": "0x17",
+     "payload": "24"
+    },
+    {
+     "record": "0x15",
+     "payload": "0000000000000440"
+    }
+   ],
+   "count": 3,
+   "range_hex": "000000000000f83f0000000000000440"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000004440"
+  }
+ ],
+ "pivot_mixed_row": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Mix",
+   "flags": "0x05fb",
+   "items": [
+    {
+     "record": "0x15",
+     "payload": "000000000000f03f"
+    },
+    {
+     "record": "0x18",
+     "payload": "03000000740077006f00"
+    },
+    {
+     "record": "0x15",
+     "payload": "0000000000000840"
+    },
+    {
+     "record": "0x18",
+     "payload": "0400000066006f0075007200"
+    },
+    {
+     "record": "0x14",
+     "payload": ""
+    }
+   ],
+   "count": 5,
+   "range_hex": "000000000000f03f0000000000000840"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000004940"
+  }
+ ],
+ "pivot_datetime_time": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "When",
+   "flags": "0x0504",
+   "items": [
+    {
+     "record": "0x19",
+     "payload": "e8070100010c1e0f"
+    },
+    {
+     "record": "0x19",
+     "payload": "e807010001170000"
+    },
+    {
+     "record": "0x19",
+     "payload": "e807010002170000"
+    }
+   ],
+   "count": 3,
+   "range_hex": "6cc116ac901de640abaaaaaabe1de640"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000003e40"
+  }
+ ],
+ "pivot_date_text": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "When",
+   "flags": "0x052f",
+   "items": [
+    {
+     "record": "0x19",
+     "payload": "e7070c001f170000"
+    },
+    {
+     "record": "0x18",
+     "payload": "050000006c006100740065007200"
+    },
+    {
+     "record": "0x19",
+     "payload": "e807010002170000"
+    }
+   ],
+   "count": 3,
+   "range_hex": "abaaaaaa7e1de640abaaaaaabe1de640"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000003e40"
+  }
+ ],
+ "pivot_date_number": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Mix",
+   "flags": "0x0526",
+   "items": [
+    {
+     "record": "0x19",
+     "payload": "e7070c001f170000"
+    },
+    {
+     "record": "0x15",
+     "payload": "0000000000001440"
+    },
+    {
+     "record": "0x19",
+     "payload": "e807010002170000"
+    }
+   ],
+   "count": 3,
+   "range_hex": "abaaaaaa7e1de640abaaaaaabe1de640"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000003e40"
+  }
+ ],
+ "pivot_number_blank": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Score",
+   "flags": "0x0553",
+   "items": [
+    {
+     "record": "0x15",
+     "payload": "000000000000f83f"
+    },
+    {
+     "record": "0x14",
+     "payload": ""
+    },
+    {
+     "record": "0x15",
+     "payload": "0000000000000440"
+    }
+   ],
+   "count": 3,
+   "range_hex": "000000000000f83f0000000000000440"
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000003e40"
+  }
+ ],
+ "pivot_bool_blank": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Flag",
+   "flags": "0x041b",
+   "items": [
+    {
+     "record": "0x16",
+     "payload": "01"
+    },
+    {
+     "record": "0x14",
+     "payload": ""
+    },
+    {
+     "record": "0x16",
+     "payload": "00"
+    }
+   ],
+   "count": 3,
+   "range_hex": ""
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000003e40"
+  }
+ ],
+ "pivot_mixed_bool_text": [
+  {
+   "name": "Region",
+   "flags": "0x040b",
+   "items": [],
+   "count": 0,
+   "range_hex": ""
+  },
+  {
+   "name": "Mix",
+   "flags": "0x040b",
+   "items": [
+    {
+     "record": "0x16",
+     "payload": "01"
+    },
+    {
+     "record": "0x18",
+     "payload": "03000000790065007300"
+    },
+    {
+     "record": "0x16",
+     "payload": "00"
+    }
+   ],
+   "count": 3,
+   "range_hex": ""
+  },
+  {
+   "name": "Sales",
+   "flags": "0x05c2",
+   "items": [],
+   "count": 0,
+   "range_hex": "00000000000024400000000000003e40"
+  }
+ ]
+}
