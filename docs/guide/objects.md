@@ -351,13 +351,13 @@ writer.write_sheet(
 
 `PivotSlicer(pivot, field, anchor="H2", width=144, height=180, caption=None, name=None, columns=1)`
 and `Timeline(pivot, field, anchor="H2", width=220, height=80, caption=None, name=None)`.
-The pivot must be written by the same call under an explicit `name=`, the
-slicer must sit on the sheet the pivot is placed on, and the field must be
-one of its row, column or page fields; a timeline additionally needs that
-field to hold dates. Both writers support them (XLSB timeline parts are XML
-parts, as Excel stores them). A loaded workbook reads them back as
-`ws.pivot_slicers` and `ws.timelines` (read-only) and keeps their parts when
-saved.
+The pivot must be written by the same call (by its `name=` or its generated
+`PivotTable{n}`), the slicer must sit on the sheet the pivot is placed on,
+and the field must be one of its row, column or page fields; a timeline may
+also sit on any date column of the pivot's source table. Both writers
+support them (XLSB timeline parts are XML parts, as Excel stores them). A
+loaded workbook reads them back as `ws.pivot_slicers` and `ws.timelines`
+(read-only) and keeps their parts when saved.
 
 ### Shapes and KPI cards
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as _datetime
 import xml.sax.saxutils as saxutils
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -23,10 +22,10 @@ from .slicers import (
     pivot_slicer_cache_xml,
     slicer_cache_xml,
     slicer_part_xml,
+    timeline_bounds,
     timeline_cache_xml,
     timeline_part_xml,
 )
-from .pivots import _BLANK
 from .printing import (
     _paper_code,
 )
@@ -213,18 +212,7 @@ class _XlsxSheetXmlMixin(_XlsxWriterHost):
             )
             if field_index is None:
                 raise ValueError(f"pivot field {timeline.field!r} is not a column of pivot {timeline.pivot!r}")
-            dates = []
-            for value in render.shared_items.get(field_index, ()):
-                if isinstance(value, _datetime.datetime):
-                    dates.append(value.date())
-                elif isinstance(value, _datetime.date):
-                    dates.append(value)
-                elif value is not None and value is not _BLANK and value != "":
-                    raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} holds non-dates")
-            if not dates:
-                raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} has no dates")
-            start = _datetime.date(min(dates).year, 1, 1)
-            end = _datetime.date(max(dates).year + 1, 1, 1)
+            start, end = timeline_bounds(render, field_index, render.plan.name, timeline.field)
             tab_id = (self._sheet_index_by_name(render.plan.target_sheet) or 0) + 1
             part_no = self._next_timeline_part
             self._next_timeline_part += 1

@@ -26,7 +26,7 @@ import xml.sax.saxutils as saxutils
 
 from ._extlst import SLICER_DRAWING, SLICER_DRAWING_CHOICE, EXT_TABLE_SLICER_CACHE, X14, X15
 from .refs import parse_cell_range
-from .pivots import _MAIN_NS as _MAIN_NS
+from .pivots import _BLANK, _MAIN_NS as _MAIN_NS
 from ._text import _attr as _attr
 import datetime as _datetime
 import uuid as _uuid
@@ -130,10 +130,10 @@ def _check_slicer_shape(anchor: Any, width: Any, height: Any, columns: Any) -> N
 class PivotSlicer:
     """A slicer filtering one field of the pivot table ``pivot``.
 
-    ``pivot`` names a ``PivotTable`` written by the same call (so the pivot
-    needs an explicit ``name=``), ``field`` is one of its row, column or page
-    fields. The slicer itself is placed on the sheet being written, at
-    ``anchor``, and starts with every item selected.
+    ``pivot`` names a ``PivotTable`` written by the same call (its explicit
+    ``name=`` or the generated ``PivotTable{n}``), ``field`` is one of its
+    row, column or page fields. The slicer itself is placed on the sheet
+    being written, at ``anchor``, and starts with every item selected.
 
     Examples:
         A Region slicer next to a pivot on the same sheet:
@@ -192,8 +192,8 @@ class Timeline:
 
     The timeline covers the field's whole date range at the month level and
     starts unfiltered; Excel shows it when the file opens. The pivot must be
-    written by the same call under an explicit ``name=``, as for
-    `PivotSlicer`.
+    written by the same call, as for `PivotSlicer`, and the field may be any
+    date column of its source table, in the layout or not.
     """
 
     pivot: str
@@ -234,27 +234,69 @@ class Timeline:
         return "Timeline_" + re.sub(r"\W", "_", self.field)
 
 
-def _pivot_specs_by_name(pivots: Any) -> dict[str, Any]:
+def _pivot_specs_by_name(pivots: Any, used_names: Any = ()) -> dict[str, Any]:
+    """Pivot specs by the name each will carry, simulating ``normalize_pivots``.
+
+    Unnamed pivots take the generated ``PivotTable{n}`` names the writer
+    assigns (skipping the ones already used workbook-wide), so a slicer or
+    timeline can reference them by that name too.
+    """
     by_name: dict[str, Any] = {}
     if pivots is None:
         return by_name
     if not isinstance(pivots, (list, tuple)):
         raise TypeError("pivots must be a list of PivotTable objects or None")
+    names = {str(name).casefold() for name in used_names}
     for spec in pivots:
         if not hasattr(spec, "rows") or not hasattr(spec, "columns"):
             raise TypeError("pivots must be PivotTable instances")
-        if getattr(spec, "name", None):
-            by_name[spec.name.casefold()] = spec
+        name = getattr(spec, "name", None)
+        if name is None:
+            index = len(names) + 1
+            while f"pivottable{index}" in names:
+                index += 1
+            name = f"PivotTable{index}"
+        names.add(name.casefold())
+        by_name[name.casefold()] = spec
     return by_name
 
 
+def timeline_bounds(
+    render: Any, field_index: int, pivot_name: str, field: str
+) -> tuple[_datetime.date, _datetime.date]:
+    """The year bounds a timeline over ``field`` spans, from the feeder's field values."""
+    dates = []
+    for value in render.shared_items.get(field_index, ()):
+        if isinstance(value, _datetime.datetime):
+            dates.append(value.date())
+        elif isinstance(value, _datetime.date):
+            dates.append(value)
+        elif value is not None and value is not _BLANK and value != "":
+            raise ValueError(f"timeline field {field!r} of pivot {pivot_name!r} holds non-dates")
+    if not dates:
+        stats = render.value_stats.get(field_index)
+        if stats is None or not stats.dates:
+            raise ValueError(f"timeline field {field!r} of pivot {pivot_name!r} has no dates")
+        if stats.count or stats.text:
+            raise ValueError(f"timeline field {field!r} of pivot {pivot_name!r} holds non-dates")
+        start = _datetime.date(stats.low_date.year, 1, 1)
+        end = _datetime.date(stats.high_date.year + 1, 1, 1)
+        return start, end
+    return _datetime.date(min(dates).year, 1, 1), _datetime.date(max(dates).year + 1, 1, 1)
+
+
 def normalize_pivot_slicers(
-    slicers: Any, pivots: Any, used_names: set[str], used_caches: set[str], used_targets: set[tuple[str, str]]
+    slicers: Any,
+    pivots: Any,
+    used_names: set[str],
+    used_caches: set[str],
+    used_targets: set[tuple[str, str]],
+    used_pivot_names: Any = (),
 ) -> list[PivotSlicer]:
-    """Validate pivot slicers against this call's named pivots and the names already used."""
+    """Validate pivot slicers against this call's pivots and the names already used."""
     if not slicers:
         return []
-    by_name = _pivot_specs_by_name(pivots)
+    by_name = _pivot_specs_by_name(pivots, used_pivot_names)
     names, caches, targets = set(used_names), set(used_caches), set(used_targets)
     result = []
     for slicer in slicers:
@@ -262,10 +304,7 @@ def normalize_pivot_slicers(
             raise TypeError("pivot_slicers must be PivotSlicer instances")
         pivot = by_name.get(slicer.pivot.casefold())
         if pivot is None:
-            raise ValueError(
-                f"pivot slicer pivot {slicer.pivot!r} is not a named pivot written to this sheet; "
-                "give the PivotTable a name="
-            )
+            raise ValueError(f"pivot slicer pivot {slicer.pivot!r} is not a pivot written to this sheet")
         fields = (*pivot.rows, *pivot.columns, *pivot.filters)
         if slicer.field.casefold() not in {name.casefold() for name in fields}:
             raise ValueError(f"pivot field {slicer.field!r} is not a field of pivot {slicer.pivot!r}")
@@ -284,16 +323,25 @@ def normalize_pivot_slicers(
 
 
 def normalize_timelines(
-    timelines: Any, pivots: Any, used_names: set[str], used_caches: set[str], used_targets: set[tuple[str, str]]
+    timelines: Any,
+    pivots: Any,
+    used_names: set[str],
+    used_caches: set[str],
+    used_targets: set[tuple[str, str]],
+    used_pivot_names: Any = (),
+    tables: Any = None,
 ) -> list[Timeline]:
-    """Validate timelines against this call's named pivots and the names already used.
+    """Validate timelines against this call's pivots and the names already used.
 
-    The timeline field must be one of the pivot's row, column or page fields
-    (its dates are read from the pivot's shared items at write time).
+    The timeline field must be one of the pivot's row, column or page fields,
+    or a column of its source table (Excel adds such a field as a page filter
+    under the timeline); its dates are read from the source values at write
+    time either way.
     """
     if not timelines:
         return []
-    by_name = _pivot_specs_by_name(pivots)
+    by_name = _pivot_specs_by_name(pivots, used_pivot_names)
+    tables_by_name = {table.display_name.casefold(): table for table in (tables or [])}
     names, caches, targets = set(used_names), set(used_caches), set(used_targets)
     result = []
     for timeline in timelines:
@@ -301,13 +349,18 @@ def normalize_timelines(
             raise TypeError("timelines must be Timeline instances")
         pivot = by_name.get(timeline.pivot.casefold())
         if pivot is None:
-            raise ValueError(
-                f"timeline pivot {timeline.pivot!r} is not a named pivot written to this sheet; "
-                "give the PivotTable a name="
-            )
-        fields = (*pivot.rows, *pivot.columns, *pivot.filters)
-        if timeline.field.casefold() not in {name.casefold() for name in fields}:
+            raise ValueError(f"timeline pivot {timeline.pivot!r} is not a pivot written to this sheet")
+        axis_fields = {name.casefold() for name in (*pivot.rows, *pivot.columns, *pivot.filters)}
+        table = tables_by_name.get(pivot.table_name.casefold())
+        if timeline.field.casefold() in axis_fields:
+            pass
+        elif (
+            table is not None
+            and table.columns is not None
+            and timeline.field.casefold() not in {name.casefold() for name in table.columns}
+        ):
             raise ValueError(f"pivot field {timeline.field!r} is not a field of pivot {timeline.pivot!r}")
+        # Otherwise the field is checked against the source header row at write time.
         key = (f"timeline:{timeline.pivot.casefold()}", timeline.field.casefold())
         if key in targets:
             raise ValueError(f"field {timeline.field!r} of pivot {timeline.pivot!r} already has a timeline")
@@ -569,6 +622,7 @@ __all__ = [
     "slicer_part_xml",
     "slicer_cache_xml",
     "slicer_frame_xml",
+    "timeline_bounds",
     "timeline_cache_xml",
     "timeline_frame_xml",
     "timeline_part_xml",

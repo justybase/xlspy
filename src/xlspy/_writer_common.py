@@ -148,6 +148,7 @@ class WriterFrontEnd:
     _slicer_names: set[str]
     _slicer_caches: set[str]
     _slicer_targets: set[tuple[str, str]]
+    _pivot_names: set[str]
 
     if TYPE_CHECKING:
         # Each writer encodes its own conditional format records.
@@ -241,6 +242,7 @@ class WriterFrontEnd:
             self._slicer_names,
             self._slicer_caches,
             self._slicer_targets,
+            self._pivot_names,
         )
         timeline_specs = normalize_timelines(
             options.timelines,
@@ -249,6 +251,8 @@ class WriterFrontEnd:
             self._slicer_caches | {item.cache_name.casefold() for item in pivot_slicer_specs},
             self._slicer_targets
             | {(f"pivot:{item.pivot.casefold()}", item.field.casefold()) for item in pivot_slicer_specs},
+            self._pivot_names,
+            table_specs,
         )
         chart_specs = self._normalize_charts(options.charts)
         validations = normalize_validations(options.data_validations)

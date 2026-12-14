@@ -152,7 +152,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
                     f"pivot target sheet {plan.target_sheet!r} was written before its "
                     "source sheet; write the pivot's sheet after the source sheet"
                 )
-        feeders = [PivotFeeder(plan) for plan in pivot_plans]
+        feeders = [PivotFeeder(plan, track_all_fields=bool(spec.timelines)) for plan in pivot_plans]
 
         spool = tempfile.SpooledTemporaryFile(max_size=self._spool_max_bytes, mode="w+b")
         # The rows are compressed on a worker thread while they are encoded;

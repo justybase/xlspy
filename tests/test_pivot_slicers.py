@@ -112,7 +112,7 @@ def test_xlsb_pivot_slicer_and_timeline_parts(tmp_path):
     try:
         pivot = workbook["Data"].pivots[0]
         assert pivot.row_fields == ("OrderDate",)
-        assert pivot.supports_edit is False
+        assert pivot.supports_edit is True
     finally:
         workbook.close()
 
@@ -143,8 +143,37 @@ def test_loaded_slicers_and_timelines_are_read(tmp_path):
             workbook.close()
 
 
+def test_timeline_on_a_non_axis_date_column(tmp_path):
+    # OrderDate is not in the pivot layout; the timeline still bounds it.
+    table = ExcelTable("SalesTable", "A1:C4")
+    with XlsxWriter(tmp_path / "book.xlsx") as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A6", name="PivotExcel")],
+            timelines=[Timeline("PivotExcel", "OrderDate", anchor="E2")],
+        )
+    cache = parts(tmp_path / "book.xlsx")["xl/timelineCaches/timelineCache1.xml"].decode()
+    assert 'bounds startDate="2024-01-01T00:00:00" endDate="2025-01-01T00:00:00"' in cache
+
+
+def test_slicer_on_an_auto_named_pivot(tmp_path):
+    table = ExcelTable("SalesTable", "A1:C4")
+    with XlsxWriter(tmp_path / "book.xlsx") as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A6")],
+            pivot_slicers=[PivotSlicer("PivotTable1", "Region", anchor="E2")],
+        )
+    cache = parts(tmp_path / "book.xlsx")["xl/slicerCaches/slicerCache1.xml"].decode()
+    assert '<pivotTable tabId="1" name="PivotTable1"/>' in cache
+
+
 def test_slicer_requires_a_named_pivot(tmp_path):
-    with pytest.raises(ValueError, match="not a named pivot"):
+    with pytest.raises(ValueError, match="is not a pivot written to this sheet"):
         write_book(tmp_path / "book.xlsx", pivot_slicers=[PivotSlicer("Nope", "OrderDate")])
 
 

@@ -27,8 +27,7 @@ from ._xlsb_slicers import (
     workbook_slicer_caches_bin,
     workbook_timelines_bin,
 )
-from .slicers import pivot_cache_uid, timeline_cache_xml, timeline_part_xml
-import datetime as _datetime
+from .slicers import pivot_cache_uid, timeline_bounds, timeline_cache_xml, timeline_part_xml
 from ._xlsb_pivots import (
     CT_PIVOT_CACHE_BIN,
     CT_PIVOT_TABLE_BIN,
@@ -37,7 +36,6 @@ from ._xlsb_pivots import (
     workbook_pivot_caches_bin,
 )
 from .pivots import (
-    _BLANK,
     pivot_table_rels_xml,
 )
 from ._xlsb_writer_consts import (
@@ -605,18 +603,7 @@ class _XlsbPartsMixin(_XlsbWriterHost):
             )
             if field_index is None:
                 raise ValueError(f"pivot field {timeline.field!r} is not a column of pivot {timeline.pivot!r}")
-            dates = []
-            for value in render.shared_items.get(field_index, ()):
-                if isinstance(value, _datetime.datetime):
-                    dates.append(value.date())
-                elif isinstance(value, _datetime.date):
-                    dates.append(value)
-                elif value is not None and value is not _BLANK and value != "":
-                    raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} holds non-dates")
-            if not dates:
-                raise ValueError(f"timeline field {timeline.field!r} of pivot {timeline.pivot!r} has no dates")
-            start = _datetime.date(min(dates).year, 1, 1)
-            end = _datetime.date(max(dates).year + 1, 1, 1)
+            start, end = timeline_bounds(render, field_index, render.plan.name, timeline.field)
             tab_id = (self._sheet_index_by_name(render.plan.target_sheet) or 0) + 1
             part_no = self._next_timeline_part
             self._next_timeline_part += 1
