@@ -16,6 +16,7 @@ from . import _props
 from ._loaded import _save_hyperlinks, _value_for_save
 from ._drawings import check_removals, remember_drawing_objects, remove_drawing_objects, save_chart_edits
 from ._pivot_edit import check_pivot_edits, remove_loaded_xlsb_pivots, save_pivot_edits_xlsb
+from ._slicer_edit import check_slicer_edits, save_slicer_edits
 from ._chartsheets import check_chartsheets
 from ._xlsb_chartsheets import add_chartsheets_xlsb
 from ._xlsb_drawings import add_drawing_objects
@@ -163,6 +164,7 @@ def _reject_unsupported_edits(workbook: Workbook) -> None:
     for sheet in workbook._sheets:
         _reject_unsupported_sheet_edits(sheet)
     check_pivot_edits(workbook)
+    check_slicer_edits(workbook)
     check_chartsheets(workbook)
 
 
@@ -383,6 +385,7 @@ def save_loaded_xlsb(workbook: Workbook, filename: Any) -> None:
         if clears:
             updater.update_cells(sheet_title, clears)
     save_pivot_edits_xlsb(workbook, updater)
+    save_slicer_edits(workbook, updater)
     add_chartsheets_xlsb(updater, workbook)
     states = updater.get_sheet_states()
     for chartsheet in workbook._chartsheets:

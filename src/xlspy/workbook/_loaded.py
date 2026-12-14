@@ -52,6 +52,7 @@ from ._pivot_edit import (
     renamed_pivot_parts,
     save_pivot_edits,
 )
+from ._slicer_edit import check_slicer_edits, save_slicer_edits
 from ._objects import (
     add_objects,
     check_object_rewrites,
@@ -1390,6 +1391,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
         check_removals(sheet)
         check_object_rewrites(sheet)
     check_pivot_edits(workbook)
+    check_slicer_edits(workbook)
     handle = PackageHandle(updater)
     _flush_styles(workbook, handle)
     if getattr(workbook, "_loaded_workbook_meta", None) != _workbook_meta_signature(workbook):
@@ -1407,6 +1409,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
     added = _add_loaded_sheets(workbook, updater, handle)
     _save_loaded_sheets(workbook, updater, handle, added)
     save_pivot_edits(workbook, updater)
+    save_slicer_edits(workbook, updater)
 
     desired_order = [sheet._original_title for sheet in workbook._sheets]
     state_changed = any(

@@ -738,13 +738,16 @@ def _remove_drawing_anchors(adapter: _Adapter, sheet_part: str, names: set[tuple
 
 
 def _plan_removals(
-    objects: list[_Object], removed_pivots: set[str], removed_sheets: set[str]
+    objects: list[_Object],
+    removed_pivots: set[str],
+    removed_sheets: set[str],
+    explicit: set[tuple[str, str]] = frozenset(),
 ) -> tuple[list[_Object], dict[str, tuple[_Cache, set[str]]]]:
     """Which objects go, and which surviving caches lose a pivot entry."""
     to_remove: list[_Object] = []
     pruned_caches: dict[str, tuple[_Cache, set[str]]] = {}
     for obj in objects:
-        if obj.sheet_part in removed_sheets:
+        if obj.sheet_part in removed_sheets or (obj.kind, obj.name.casefold()) in explicit:
             to_remove.append(obj)
             continue
         if not removed_pivots or obj.cache is None:
@@ -830,6 +833,7 @@ def prune_slicers(
     *,
     pivot_names: Iterable[str] = (),
     sheet_parts: Iterable[str] = (),
+    objects: Iterable[tuple[str, str]] = (),
 ) -> PruneResult:
     """Remove slicers/timelines driven by ``pivot_names`` or living on ``sheet_parts``.
 
@@ -839,15 +843,16 @@ def prune_slicers(
     """
     removed_pivots = {name.casefold() for name in pivot_names}
     removed_sheets = set(sheet_parts)
+    explicit = {(kind.casefold(), name.casefold()) for kind, name in objects}
     result = PruneResult()
-    if not removed_pivots and not removed_sheets:
+    if not removed_pivots and not removed_sheets and not explicit:
         return result
     caches = _discover_caches(adapter)
     objects = _discover_objects(adapter, caches)
     workbook = adapter.workbook_part()
     workbook_rids = {target: rid for target, _kind, rid in adapter.relationships(workbook) if rid}
 
-    to_remove, pruned_caches = _plan_removals(objects, removed_pivots, removed_sheets)
+    to_remove, pruned_caches = _plan_removals(objects, removed_pivots, removed_sheets, explicit)
     if not to_remove and not pruned_caches:
         return result
 

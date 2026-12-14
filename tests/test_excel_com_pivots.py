@@ -602,6 +602,62 @@ def test_excel_opens_after_a_sheet_with_slicers_is_removed(tmp_path, excel, writ
         _retry(lambda: workbook.Close(False))
 
 
+@pytest.mark.parametrize(("writer", "extension"), WRITERS)
+def test_excel_filters_the_pivot_with_an_edited_slicer_selection(tmp_path, excel, writer, extension):
+    path = tmp_path / f"edited-selection.{extension}"
+    table = ExcelTable("SalesTable", "A1:B5")
+    rows = [["Region", "Sales"], ["North", 10], ["South", 20], ["East", 30], ["North", 40]]
+    with writer(path) as w:
+        w.add_sheet("Data")
+        w.write_sheet(
+            rows,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A7", name="PivotExcel")],
+            pivot_slicers=[PivotSlicer("PivotExcel", "Region", anchor="D2")],
+        )
+    book = load_workbook(path)
+    try:
+        slicer = book["Data"].pivot_slicers[0]
+        # Shared-cache order is first-seen: North(0), South(1), East(2).
+        slicer.selected_items = (0,)
+        book.save(path)
+    finally:
+        book.close()
+
+    workbook = _open(excel, path)
+    try:
+        pivot_table = _retry(lambda: workbook.Worksheets("Data").PivotTables(1))
+        _retry(lambda: pivot_table.RefreshTable())
+        grid = _retry(lambda: pivot_table.TableRange2.Value2)
+        labels = [row[0] for row in grid]
+        assert "North" in labels
+        assert "South" not in labels
+        assert "East" not in labels
+        by_label = {row[0]: row[1] for row in grid if row[0] is not None}
+        assert by_label["North"] == pytest.approx(50)
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
+@pytest.mark.parametrize(("writer", "extension"), WRITERS)
+def test_excel_reads_a_renamed_loaded_slicer(tmp_path, excel, writer, extension):
+    path = _write_date_book(tmp_path / f"renamed.{extension}", writer)
+    book = load_workbook(path)
+    try:
+        book["Data"].pivot_slicers[0].name = "Dates"
+        book["Data"].pivot_slicers[0].caption = "Pick a date"
+        book.save(path)
+    finally:
+        book.close()
+    workbook = _open(excel, path)
+    try:
+        slicer = _retry(lambda: workbook.SlicerCaches(1).Slicers(1))
+        assert slicer.Name == "Dates"
+        assert slicer.Caption == "Pick a date"
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
 def test_excel_opens_the_workbook_after_its_pivot_is_removed(tmp_path, excel):
     path = tmp_path / "removed.xlsx"
     _write(path, {"rows": "Region", "values": "Sales"}, XlsxWriter)
