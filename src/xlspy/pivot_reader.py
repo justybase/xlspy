@@ -465,6 +465,7 @@ def _pivot_slicer_cache_info(package: Any, part: str) -> dict[str, Any] | None:
         "pivot": pivot_table,
         "selected": selected,
         "item_count": item_count,
+        "part": part,
     }
 
 
@@ -492,6 +493,7 @@ def _timeline_cache_info(package: Any, part: str) -> dict[str, Any] | None:
         "pivot": pivot_table,
         "start": start,
         "end": end,
+        "part": part,
     }
 
 
@@ -502,6 +504,13 @@ def _date_or_none(raw: str | None) -> datetime.date | None:
         return datetime.date.fromisoformat(raw[:10])
     except ValueError:
         return None
+
+
+def _drawing_part(rows: list) -> str | None:
+    for target, kind, _rid in rows:
+        if kind.rsplit("/", 1)[-1] == "drawing":
+            return target
+    return None
 
 
 def _attach_timelines(package: Any, sheet: Any, sheet_path: str, workbook_part: str, rows: list) -> None:
@@ -528,6 +537,11 @@ def _attach_timelines(package: Any, sheet: Any, sheet_path: str, workbook_part: 
                     tab_id=tab_id,
                     start=info["start"],
                     end=info["end"],
+                    _part=target,
+                    _cache_part=info.get("part"),
+                    _sheet_part=sheet_path,
+                    _drawing_part=_drawing_part(rows),
+                    _anchor_name=element.get("name") or "",
                 )
             )
 
@@ -564,6 +578,11 @@ def read_pivot_slicers(
                     tab_id=tab_id,
                     selected_items=info["selected"],
                     item_count=info["item_count"],
+                    _part=target,
+                    _cache_part=info.get("part"),
+                    _sheet_part=sheet_path,
+                    _drawing_part=_drawing_part(rows),
+                    _anchor_name=element.get("name") or "",
                 )
             )
     _attach_timelines(package, sheet, sheet_path, "xl/workbook.xml", rows)
@@ -623,6 +642,7 @@ def read_pivot_slicers_xlsb(package: Any, sheet: Any, sheet_path: str) -> None:
             continue
         info = _decode_pivot_slicer_cache_xlsb(package.get(part))
         if info is not None:
+            info["part"] = part
             caches[info["name"].casefold()] = info
     if caches:
         for target, kind, _rid in rows:
@@ -642,6 +662,11 @@ def read_pivot_slicers_xlsb(package: Any, sheet: Any, sheet_path: str) -> None:
                         tab_id=tab_id,
                         selected_items=info["selected"],
                         item_count=info["item_count"],
+                        _part=target,
+                        _cache_part=info.get("part"),
+                        _sheet_part=sheet_path,
+                        _drawing_part=_drawing_part(rows),
+                        _anchor_name=slicer_name,
                     )
                 )
     _attach_timelines(package, sheet, sheet_path, "xl/workbook.bin", rows)

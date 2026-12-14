@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from dataclasses import dataclass
+from dataclasses import field as _dc_field
 import re
 import xml.sax.saxutils as saxutils
 
@@ -488,6 +489,13 @@ class LoadedPivotSlicer:
     tab_id: int = 0
     selected_items: tuple[int, ...] = ()
     item_count: int = 0
+    # Where this slicer lives in the package it was loaded from, so removing
+    # its pivot (or its sheet) can take the slicer with it.
+    _part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _cache_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _sheet_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _drawing_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _anchor_name: str | None = _dc_field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,6 +509,11 @@ class LoadedTimeline:
     tab_id: int = 0
     start: _datetime.date | None = None
     end: _datetime.date | None = None
+    _part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _cache_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _sheet_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _drawing_part: str | None = _dc_field(default=None, repr=False, compare=False)
+    _anchor_name: str | None = _dc_field(default=None, repr=False, compare=False)
 
 
 def normalize_slicers(
