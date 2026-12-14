@@ -15,7 +15,7 @@ from ..refs import parse_cell_range
 from . import _props
 from ._loaded import _save_hyperlinks, _value_for_save
 from ._drawings import check_removals, remember_drawing_objects, remove_drawing_objects, save_chart_edits
-from ._pivot_edit import remove_loaded_xlsb_pivots
+from ._pivot_edit import check_pivot_edits, remove_loaded_xlsb_pivots, save_pivot_edits_xlsb
 from ._chartsheets import check_chartsheets
 from ._xlsb_chartsheets import add_chartsheets_xlsb
 from ._xlsb_drawings import add_drawing_objects
@@ -125,8 +125,16 @@ def _reject_unsupported_sheet_edits(sheet: Worksheet) -> None:
     if _is_new(sheet):
         return
     check_removals(sheet)
-    if any(pivot._is_edited() for pivot in sheet._pivots):
-        raise UnsupportedFeatureError("editing a pivot table in a loaded XLSB workbook is not supported yet")
+    for pivot in sheet._pivots:
+        if not pivot._is_edited():
+            continue
+        saved_count = len(pivot._saved_signature[4]) if pivot._saved_signature else len(pivot.data_fields)
+        if len(pivot.data_fields) != saved_count:
+            raise UnsupportedFeatureError("adding or removing value fields of a loaded XLSB pivot is not supported yet")
+        if not pivot.supports_edit:
+            raise UnsupportedFeatureError(
+                f"pivot {pivot.name!r} cannot be edited: {pivot.unsupported_reason or 'not supported'}"
+            )
     saved = sheet._saved_object_signatures or {}
     current = object_signatures(sheet)
     check_unread(
@@ -154,6 +162,7 @@ def _reject_unsupported_edits(workbook: Workbook) -> None:
         _unsupported_loaded_feature("style changes (the file has no style sheet)")
     for sheet in workbook._sheets:
         _reject_unsupported_sheet_edits(sheet)
+    check_pivot_edits(workbook)
     check_chartsheets(workbook)
 
 
@@ -373,6 +382,7 @@ def save_loaded_xlsb(workbook: Workbook, filename: Any) -> None:
     for sheet_title, clears in pivot_clears.items():
         if clears:
             updater.update_cells(sheet_title, clears)
+    save_pivot_edits_xlsb(workbook, updater)
     add_chartsheets_xlsb(updater, workbook)
     states = updater.get_sheet_states()
     for chartsheet in workbook._chartsheets:

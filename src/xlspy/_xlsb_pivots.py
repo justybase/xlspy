@@ -414,10 +414,14 @@ def _trailing_pair(payload: bytes) -> tuple[int, str, str] | None:
     return best
 
 
-def decode_pivot_cache(data: bytes) -> tuple[list[str], str | None, str | None, str | None]:
-    """Field names and source of a cache definition part: ``(names, table, sheet, ref)``."""
+def decode_pivot_cache(
+    data: bytes,
+) -> tuple[list[str], str | None, str | None, str | None, dict[int, tuple[Any, ...]]]:
+    """Field names, source and shared items of a cache definition part."""
     names: list[str] = []
+    shared: dict[int, list[Any]] = {}
     source_name = source_sheet = source_ref = None
+    current_field: int | None = None
     for record, payload in records(data):
         if record.record_id == _SOURCE_RANGE:
             parsed = _wide_at(payload, 3)
@@ -434,7 +438,27 @@ def decode_pivot_cache(data: bytes) -> tuple[list[str], str | None, str | None, 
             else:
                 pair = _trailing_pair(payload)
                 names.append(pair[2] if pair is not None else "")
-    return names, source_name, source_sheet, source_ref
+            current_field = len(names) - 1
+        elif record.record_id == _FIELD_ITEMS:
+            if current_field is not None:
+                shared[current_field] = []
+        elif record.record_id == _END_FIELD_ITEMS:
+            current_field = None
+        elif current_field is not None and record.record_id in (_ITEM_STRING, _ITEM_NUMBER, _ITEM_MISSING, _ITEM_DATE):
+            if record.record_id == _ITEM_STRING:
+                value = _wide_at(payload, 0)
+                shared[current_field].append(value[0] if value else "")
+            elif record.record_id == _ITEM_NUMBER and len(payload) >= 8:
+                shared[current_field].append(struct.unpack_from("<d", payload, 0)[0])
+            elif record.record_id == _ITEM_DATE and len(payload) >= 8:
+                year, month, day = struct.unpack_from("<HHI", payload, 0)
+                try:
+                    shared[current_field].append(date(year, month, day))
+                except ValueError:
+                    shared[current_field].append(None)
+            else:
+                shared[current_field].append(None)
+    return names, source_name, source_sheet, source_ref, {i: tuple(v) for i, v in shared.items()}
 
 
 def decode_pivot_table(data: bytes) -> dict[str, Any]:
@@ -451,7 +475,16 @@ def decode_pivot_table(data: bytes) -> dict[str, Any]:
         "page_fields": [],
         "data_fields": [],
         "style": None,
+        "row_items": [],
+        "col_items": [],
+        "field_items": {},
+        "first_header_row": 0,
+        "first_data_row": 0,
+        "first_data_col": 0,
     }
+    section: str | None = None
+    pending_li: tuple[int, int, int, int] | None = None
+    vd_index = -1
     for record, payload in records(data):
         kind = record.record_id
         if kind == _VIEW:
@@ -465,8 +498,33 @@ def decode_pivot_table(data: bytes) -> dict[str, Any]:
         elif kind == _LOCATION and len(payload) >= 32:
             first_row, last_row, first_col, last_col = struct.unpack_from("<4I", payload, 0)
             facts["location"] = f"{column_label(first_col)}{first_row + 1}:{column_label(last_col)}{last_row + 1}"
+            header_abs, data_abs, data_col_abs = struct.unpack_from("<3I", payload, 16)
+            facts["first_header_row"] = header_abs - first_row
+            facts["first_data_row"] = data_abs - first_row
+            facts["first_data_col"] = data_col_abs - first_col
         elif kind == _VD:
+            vd_index += 1
             facts["vd_axes"].append(payload[0] if payload else 0)
+        elif kind == _VI and vd_index >= 0 and len(payload) >= 7:
+            index = struct.unpack_from("<i", payload, 3)[0]
+            if index >= 0:
+                facts["field_items"].setdefault(vd_index, []).append((index, payload[1] == 1))
+        elif kind == _ROW_ITEMS:
+            section = "row"
+        elif kind == _END_ROW_ITEMS:
+            section = None
+        elif kind == _COL_ITEMS:
+            section = "col"
+        elif kind == _END_COL_ITEMS:
+            section = None
+        elif kind == _LI and len(payload) >= 12:
+            pending_li = struct.unpack_from("<HHII", payload, 0)
+        elif kind == _LI_INDEXES and pending_li is not None and section is not None:
+            repeat, item_kind, count, data_index = pending_li
+            xs = tuple(struct.unpack_from("<I", payload, 4 * i)[0] for i in range(min(count, len(payload) // 4)))
+            kind_name = {0: None, 1: "default", _DISPLAY_GRAND: "grand"}.get(item_kind, f"kind{item_kind}")
+            facts[f"{section}_items"].append((xs, kind_name, data_index, repeat))
+            pending_li = None
         elif kind in (_ROW_FIELDS, _COL_FIELDS) and len(payload) >= 4:
             count = struct.unpack_from("<I", payload, 0)[0]
             indexes = [
@@ -486,6 +544,7 @@ def decode_pivot_table(data: bytes) -> dict[str, Any]:
             except (ValueError, struct.error, UnicodeDecodeError):
                 style = None
             facts["style"] = style
+    facts["field_items"] = {index: tuple(items) for index, items in facts["field_items"].items()}
     return facts
 
 

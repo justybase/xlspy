@@ -373,6 +373,30 @@ def _fixture_copy(tmp_path, name):
     return target
 
 
+def test_excel_reads_an_edited_xlsb_pivot(tmp_path, excel):
+    path = tmp_path / "edited.xlsb"
+    _write(path, {"rows": "Region", "values": "Sales"}, XlsbWriter)
+    book = load_workbook(path)
+    try:
+        pivot = book["Data"].pivots[0]
+        pivot.data_fields[0].function = "average"
+        pivot.data_fields[0].name = "Average Sales"
+        book.save(path)
+    finally:
+        book.close()
+
+    workbook = _open(excel, path)
+    try:
+        pivot_table = _retry(lambda: workbook.Worksheets("Data").PivotTables(1))
+        assert pivot_table.DataFields(1).Function == -4106  # xlAverage
+        grid = _retry(lambda: pivot_table.TableRange2.Value2)
+        by_label = {row[0]: row[1] for row in grid if row[0] is not None}
+        assert by_label["North"] == pytest.approx(1100.0)
+        assert by_label["Grand Total"] == pytest.approx(1137.5)
+    finally:
+        _retry(lambda: workbook.Close(False))
+
+
 def test_excel_reads_an_edited_multi_field_pivot(tmp_path, excel):
     path = _fixture_copy(tmp_path, "multi.xlsx")
     book = load_workbook(path)

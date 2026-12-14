@@ -370,8 +370,11 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
         field_names: list[str] = []
         source_name = source_sheet = source_ref = None
         records_part = None
+        shared_items: dict[int, tuple[Any, ...]] = {}
         if cache_part and package.has(cache_part):
-            field_names, source_name, source_sheet, source_ref = decode_pivot_cache(package.get(cache_part))
+            field_names, source_name, source_sheet, source_ref, shared_items = decode_pivot_cache(
+                package.get(cache_part)
+            )
             records_part = _rel_target(package, cache_part, "pivotCacheRecords")
         facts = decode_pivot_table(package.get(part))
 
@@ -409,8 +412,20 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
                 _cache_part=cache_part,
                 _records_part=records_part,
                 _sheet_part=sheet_path,
-                _supports_edit=False,
-                _unsupported_reason="editing XLSB pivot tables is not supported yet",
+                _supports_edit=True,
+                _has_hidden_items=any(is_hidden for items in facts["field_items"].values() for _i, is_hidden in items),
+                _row_field_indexes=tuple(facts["row_fields"]),
+                _col_field_indexes=tuple(facts["col_fields"]),
+                _page_field_indexes=tuple(facts["page_fields"]),
+                _data_on_rows=-2 in facts["row_fields"],
+                _data_on_cols=-2 in facts["col_fields"],
+                _loc_first_header_row=int(facts["first_header_row"]),
+                _loc_first_data_row=int(facts["first_data_row"]),
+                _loc_first_data_col=int(facts["first_data_col"]),
+                _row_items=tuple(facts["row_items"]),
+                _col_items=tuple(facts["col_items"]),
+                _shared_items=shared_items,
+                _field_items=facts["field_items"],
                 _field_names=tuple(field_names),
             )
         )

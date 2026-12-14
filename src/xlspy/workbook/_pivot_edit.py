@@ -25,6 +25,7 @@ from xml.etree import ElementTree as ET
 from .._metadata import PKG_REL, element_bytes as _bytes
 from .._package_handle import PackageHandle
 from .._xlsb_metadata import records as _xlsb_records, wide_string as _wide
+from .._xlsb_pivots import _XLSB_SUBTOTAL_CODES, _trailing_pair
 from ..biff_utils import build_record as _build
 from ..exceptions import UnsupportedFeatureError
 from ..pivots import (
@@ -919,6 +920,87 @@ def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str
     for sheet in workbook._sheets:
         remember_pivots(sheet)
     return clears_by_sheet
+
+
+def _patch_xlsb_pivot_table(data: bytes, pivot: Any, fmt_ids: list[int | None]) -> bytes:
+    """Rewrite the SXView, SXDI and style records of an edited XLSB pivot part."""
+    out: list[bytes] = []
+    last = 0
+    di_index = 0
+    for record, payload in _xlsb_records(data):
+        replacement: bytes | None = None
+        if record.record_id == 0x118:
+            pair = _trailing_pair(payload)
+            if pair is not None and pair[0] >= 4:
+                prefix = bytearray(payload[: pair[0] - 4])
+                cache_id = struct.unpack_from("<I", payload, pair[0] - 4)[0]
+                if len(prefix) > 5:
+                    if pivot.autofit_columns:
+                        prefix[5] |= 0x01
+                    else:
+                        prefix[5] &= ~0x01
+                replacement = (
+                    bytes(prefix) + struct.pack("<I", cache_id) + _wide(pivot.name) + _wide(pivot.data_caption)
+                )
+        elif record.record_id == 0x125:
+            if di_index < len(pivot.data_fields):
+                entry = pivot.data_fields[di_index]
+                function = str(entry.function).casefold()
+                replacement = (
+                    struct.pack(
+                        "<6I",
+                        _field_index(pivot, str(entry.field)),
+                        _XLSB_SUBTOTAL_CODES[function],
+                        0,
+                        0,
+                        0,
+                        fmt_ids[di_index] or 0,
+                    )
+                    + b"\x01"
+                    + _wide(str(entry.caption))
+                )
+            di_index += 1
+        elif record.record_id == 0x201 and len(payload) >= 2:
+            replacement = payload[:2] + (_wide(pivot.style) if pivot.style else struct.pack("<i", -1))
+        if replacement is not None:
+            out.append(data[last : record.header_start])
+            out.append(_build(record.record_id, replacement))
+            last = record.data_end
+    out.append(data[last:])
+    return b"".join(out)
+
+
+def save_pivot_edits_xlsb(workbook: Any, updater: Any) -> None:
+    """Patch edited XLSB pivot definitions and refresh their report cells."""
+    edits = [
+        (sheet, pivot) for sheet in workbook._sheets for pivot in sheet._pivots if pivot._is_edited() and pivot._part
+    ]
+    if not edits:
+        return
+    rerenders: dict[int, tuple[dict[str, Any], tuple[str, int, int] | None, Any]] = {}
+    for sheet, pivot in edits:
+        rendered = _rerender(workbook, sheet, pivot)
+        if rendered is not None and rendered[1] is None:
+            rerenders[id(pivot)] = rendered
+    package = _Package(updater)
+    for _sheet, pivot in edits:
+        data = package.get(pivot._part)
+        if data is None:
+            continue
+        fmt_ids = _fmt_ids_for(workbook, pivot)
+        package.set(pivot._part, _patch_xlsb_pivot_table(data, pivot, fmt_ids))
+    package.commit()
+    by_sheet: dict[str, dict[str, Any]] = {}
+    for sheet, pivot in edits:
+        rendered = rerenders.get(id(pivot))
+        if rendered is not None and rendered[0]:
+            by_sheet.setdefault(sheet.title, {}).update(rendered[0])
+    for sheet_title, updates in by_sheet.items():
+        updater.update_cells(sheet_title, updates)
+    for sheet in workbook._sheets:
+        for pivot in sheet._pivots:
+            pivot._mark_saved()
+        remember_pivots(sheet)
 
 
 def drop_pivot_parts(updater: Any, pivots: list[Any], remaining_cache_ids: set[int]) -> None:

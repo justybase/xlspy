@@ -400,17 +400,40 @@ def test_loaded_xlsb_pivot_is_read_into_the_model(tmp_path):
         assert pivot.page_fields == ("Units",)
         assert [(d.field, d.function, d.number_format) for d in pivot.data_fields] == [("Sales", "average", "#,##0")]
         assert pivot.source_name == "SalesTable"
-        assert pivot.supports_edit is False
-        assert "XLSB" in pivot.unsupported_reason
+        assert pivot.supports_edit is True
     finally:
         workbook.close()
 
 
-def test_editing_an_xlsb_pivot_is_refused_at_save(tmp_path):
+def test_editing_an_xlsb_pivot_rerenders(tmp_path):
     path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
     workbook = load_workbook(path)
     try:
-        workbook["Data"].pivots[0].data_fields[0].function = "sum"
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields[0].function = "sum"
+        pivot.data_fields[0].name = "Total Sales"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        field = workbook["Data"].pivots[0].data_fields[0]
+        assert (field.function, field.name) == ("sum", "Total Sales")
+    finally:
+        workbook.close()
+    with ExcelReader(str(path)) as reader:
+        rows = reader.read_all("Data")
+    # Location A8: caption row now names the new total; North Q1 sums to 100.
+    assert rows[9][1] == 100.0
+
+
+def test_adding_a_value_field_to_an_xlsb_pivot_is_refused(tmp_path):
+    path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    workbook = load_workbook(path)
+    try:
+        from xlspy import LoadedPivotField
+
+        workbook["Data"].pivots[0].data_fields.append(LoadedPivotField("Units", "sum"))
         with pytest.raises(UnsupportedFeatureError, match="XLSB"):
             workbook.save(path)
     finally:
