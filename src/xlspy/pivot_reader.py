@@ -10,13 +10,16 @@ file opens with ``refreshOnLoad``.
 from __future__ import annotations
 
 import datetime
+import struct
 from typing import Any
 
 from ._metadata import local_name as _local
 from ._safe_xml import fromstring as safe_fromstring
+from ._xlsb_metadata import read_wide, records
 from ._xlsb_pivots import decode_pivot_cache, decode_pivot_table
 from .comments import rels_path, resolve_part
 from .pivots import SUPPORTED_PIVOT_FUNCTIONS, _SUBTOTAL_FUNCTIONS, LoadedPivotField, LoadedPivotTable
+from .slicers import LoadedPivotSlicer, LoadedTimeline
 from .styles.numbers import BUILTIN_FORMATS
 
 
@@ -413,4 +416,228 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
         )
 
 
-__all__ = ["pivots_in_package", "read_pivot", "read_pivots", "read_pivots_xlsb", "table_names_in_package"]
+def _workbook_parts(package: Any, workbook_part: str, tail: str) -> list[str]:
+    return [target for target, kind, _rid in _relationships(package, workbook_part) if kind.rsplit("/", 1)[-1] == tail]
+
+
+def _pivot_slicer_cache_info(package: Any, part: str) -> dict[str, Any] | None:
+    if not package.has(part):
+        return None
+    root = safe_fromstring(package.get(part))
+    if _local(root.tag) != "slicerCacheDefinition":
+        return None
+    pivot_table = None
+    pivot_tables = _child(root, "pivotTables")
+    if pivot_tables is not None:
+        first = _child(pivot_tables, "pivotTable")
+        if first is not None:
+            pivot_table = (first.get("name") or "", _int_or_none(first.get("tabId")) or 0)
+    selected: tuple[int, ...] = ()
+    item_count = 0
+    data = _child(root, "data")
+    tabular = _child(data, "tabular") if data is not None else None
+    items = _child(tabular, "items") if tabular is not None else None
+    if items is not None:
+        item_count = _int_or_none(items.get("count")) or 0
+        selected = tuple(
+            _int_or_none(node.get("x")) or 0
+            for node in _children(items, "i")
+            if node.get("s") == "1" and _int_or_none(node.get("x")) is not None
+        )
+    return {
+        "name": root.get("name") or "",
+        "field": root.get("sourceName") or "",
+        "pivot": pivot_table,
+        "selected": selected,
+        "item_count": item_count,
+    }
+
+
+def _timeline_cache_info(package: Any, part: str) -> dict[str, Any] | None:
+    if not package.has(part):
+        return None
+    root = safe_fromstring(package.get(part))
+    if _local(root.tag) != "timelineCacheDefinition":
+        return None
+    pivot_table = None
+    pivot_tables = _child(root, "pivotTables")
+    if pivot_tables is not None:
+        first = _child(pivot_tables, "pivotTable")
+        if first is not None:
+            pivot_table = (first.get("name") or "", _int_or_none(first.get("tabId")) or 0)
+    start = end = None
+    state = _child(root, "state")
+    bounds = _child(state, "bounds") if state is not None else None
+    if bounds is not None:
+        start = _date_or_none(bounds.get("startDate"))
+        end = _date_or_none(bounds.get("endDate"))
+    return {
+        "name": root.get("name") or "",
+        "field": root.get("sourceName") or "",
+        "pivot": pivot_table,
+        "start": start,
+        "end": end,
+    }
+
+
+def _date_or_none(raw: str | None) -> datetime.date | None:
+    if not raw:
+        return None
+    try:
+        return datetime.date.fromisoformat(raw[:10])
+    except ValueError:
+        return None
+
+
+def _attach_timelines(package: Any, sheet: Any, sheet_path: str, workbook_part: str, rows: list) -> None:
+    caches: dict[str, dict[str, Any]] = {}
+    for part in _workbook_parts(package, workbook_part, "timelineCache"):
+        info = _timeline_cache_info(package, part)
+        if info is not None:
+            caches[info["name"].casefold()] = info
+    for target, kind, _rid in rows:
+        if kind.rsplit("/", 1)[-1] != "timeline" or not package.has(target):
+            continue
+        root = safe_fromstring(package.get(target))
+        for element in _children(root, "timeline"):
+            info = caches.get((element.get("cache") or "").casefold())
+            if info is None or info["pivot"] is None:
+                continue
+            pivot_name, tab_id = info["pivot"]
+            sheet._timelines.append(
+                LoadedTimeline(
+                    name=element.get("name") or "",
+                    cache_name=info["name"],
+                    field=info["field"],
+                    pivot_name=pivot_name,
+                    tab_id=tab_id,
+                    start=info["start"],
+                    end=info["end"],
+                )
+            )
+
+
+def read_pivot_slicers(
+    package: Any, sheet: Any, sheet_path: str, rels: dict[str, tuple[str, str | None, str]] | None = None
+) -> None:
+    """Attach the sheet's pivot slicers and timelines (XLSX parts are XML)."""
+    rows = (
+        [(resolve_part(sheet_path, target), kind, rid) for rid, (target, _mode, kind) in rels.items()]
+        if rels is not None
+        else _relationships(package, sheet_path)
+    )
+    caches: dict[str, dict[str, Any]] = {}
+    for part in _workbook_parts(package, "xl/workbook.xml", "slicerCache"):
+        info = _pivot_slicer_cache_info(package, part)
+        if info is not None and info["pivot"] is not None:
+            caches[info["name"].casefold()] = info
+    for target, kind, _rid in rows:
+        if kind.rsplit("/", 1)[-1] != "slicer" or not package.has(target):
+            continue
+        root = safe_fromstring(package.get(target))
+        for element in _children(root, "slicer"):
+            info = caches.get((element.get("cache") or "").casefold())
+            if info is None:
+                continue
+            pivot_name, tab_id = info["pivot"]
+            sheet._pivot_slicers.append(
+                LoadedPivotSlicer(
+                    name=element.get("name") or "",
+                    cache_name=info["name"],
+                    field=info["field"],
+                    pivot_name=pivot_name,
+                    tab_id=tab_id,
+                    selected_items=info["selected"],
+                    item_count=info["item_count"],
+                )
+            )
+    _attach_timelines(package, sheet, sheet_path, "xl/workbook.xml", rows)
+
+
+def _decode_slicer_part_xlsb(data: bytes) -> list[tuple[str, str]]:
+    """``(slicer name, cache name)`` per BrtBeginSlicer in a slicers part."""
+    found = []
+    for record, payload in records(data):
+        if record.record_id != 0x43B or len(payload) < 17:
+            continue
+        try:
+            name, offset = read_wide(payload, 17)
+            cache, _end = read_wide(payload, offset)
+        except (ValueError, struct.error, UnicodeDecodeError):
+            continue
+        found.append((name or "", cache or ""))
+    return found
+
+
+def _decode_pivot_slicer_cache_xlsb(data: bytes) -> dict[str, Any] | None:
+    """A pivot slicer cache part as a dict, or None for a table slicer cache."""
+    info: dict[str, Any] = {"name": "", "field": "", "pivot": None, "selected": (), "item_count": 0}
+    for record, payload in records(data):
+        if record.record_id == 0x435:
+            try:
+                name, offset = read_wide(payload, 0)
+                field, _end = read_wide(payload, offset)
+            except (ValueError, UnicodeDecodeError):
+                continue
+            info["name"], info["field"] = name or "", field or ""
+        elif record.record_id == 0x43D and len(payload) >= 8:
+            count, tab_id = struct.unpack_from("<II", payload, 0)
+            if count:
+                try:
+                    pivot_name, _end = read_wide(payload, 8)
+                except (ValueError, UnicodeDecodeError):
+                    pivot_name = ""
+                info["pivot"] = (pivot_name or "", tab_id)
+        elif record.record_id == 0x44E and len(payload) >= 4:
+            count = struct.unpack_from("<I", payload, 0)[0]
+            info["item_count"] = count
+            info["selected"] = tuple(
+                struct.unpack_from("<I", payload, 4 + 5 * i)[0]
+                for i in range(count)
+                if 9 + 5 * i <= len(payload) and payload[8 + 5 * i] == 1
+            )
+    return info if info["pivot"] is not None else None
+
+
+def read_pivot_slicers_xlsb(package: Any, sheet: Any, sheet_path: str) -> None:
+    """Attach the sheet's pivot slicers (binary caches) and timelines (XML parts)."""
+    rows = _relationships(package, sheet_path)
+    caches: dict[str, dict[str, Any]] = {}
+    for part in _workbook_parts(package, "xl/workbook.bin", "slicerCache"):
+        if not package.has(part):
+            continue
+        info = _decode_pivot_slicer_cache_xlsb(package.get(part))
+        if info is not None:
+            caches[info["name"].casefold()] = info
+    if caches:
+        for target, kind, _rid in rows:
+            if kind.rsplit("/", 1)[-1] != "slicer" or not package.has(target):
+                continue
+            for slicer_name, cache_name in _decode_slicer_part_xlsb(package.get(target)):
+                info = caches.get(cache_name.casefold())
+                if info is None:
+                    continue
+                pivot_name, tab_id = info["pivot"]
+                sheet._pivot_slicers.append(
+                    LoadedPivotSlicer(
+                        name=slicer_name,
+                        cache_name=info["name"],
+                        field=info["field"],
+                        pivot_name=pivot_name,
+                        tab_id=tab_id,
+                        selected_items=info["selected"],
+                        item_count=info["item_count"],
+                    )
+                )
+    _attach_timelines(package, sheet, sheet_path, "xl/workbook.bin", rows)
+
+
+__all__ = [
+    "pivots_in_package",
+    "read_pivot",
+    "read_pivot_slicers",
+    "read_pivot_slicers_xlsb",
+    "read_pivots",
+    "read_pivots_xlsb",
+    "table_names_in_package",
+]

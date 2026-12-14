@@ -117,6 +117,32 @@ def test_xlsb_pivot_slicer_and_timeline_parts(tmp_path):
         workbook.close()
 
 
+def test_loaded_slicers_and_timelines_are_read(tmp_path):
+    for make, name in ((write_book, "book.xlsx"), (write_xlsb_book, "book.xlsb")):
+        path = make(
+            tmp_path / name,
+            pivot_slicers=[PivotSlicer("PivotExcel", "OrderDate", anchor="E2")],
+            timelines=[Timeline("PivotExcel", "OrderDate", anchor="E12", name="OrderDateTimeline")],
+        )
+        workbook = load_workbook(path)
+        try:
+            sheet = workbook["Data"]
+            assert len(sheet.pivot_slicers) == 1
+            slicer = sheet.pivot_slicers[0]
+            assert slicer.name == "OrderDate"
+            assert slicer.cache_name == "Slicer_OrderDate"
+            assert slicer.field == "OrderDate"
+            assert slicer.pivot_name == "PivotExcel"
+            assert slicer.selected_items == (0, 1, 2)
+            assert len(sheet.timelines) == 1
+            timeline = sheet.timelines[0]
+            assert timeline.name == "OrderDateTimeline"
+            assert timeline.start.isoformat() == "2024-01-01"
+            assert timeline.end.isoformat() == "2025-01-01"
+        finally:
+            workbook.close()
+
+
 def test_slicer_requires_a_named_pivot(tmp_path):
     with pytest.raises(ValueError, match="not a named pivot"):
         write_book(tmp_path / "book.xlsx", pivot_slicers=[PivotSlicer("Nope", "OrderDate")])

@@ -419,6 +419,36 @@ def timeline_frame_xml(timeline: Timeline, object_id: int) -> str:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class LoadedPivotSlicer:
+    """A pivot slicer read from a loaded workbook (``ws.pivot_slicers``).
+
+    ``selected_items`` are the shared-cache indexes currently selected.
+    Loaded slicers are informational: editing them is not saved yet.
+    """
+
+    name: str
+    cache_name: str
+    field: str
+    pivot_name: str
+    tab_id: int = 0
+    selected_items: tuple[int, ...] = ()
+    item_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class LoadedTimeline:
+    """A timeline read from a loaded workbook (``ws.timelines``), bounds included."""
+
+    name: str
+    cache_name: str
+    field: str
+    pivot_name: str
+    tab_id: int = 0
+    start: _datetime.date | None = None
+    end: _datetime.date | None = None
+
+
 def normalize_slicers(
     slicers: Any, tables: Any, used_names: set[str], used_caches: set[str], used_targets: set[tuple[str, str]]
 ) -> list[Slicer]:
@@ -525,6 +555,8 @@ def slicer_frame_xml(slicer: Slicer, object_id: int) -> str:
 
 
 __all__ = [
+    "LoadedPivotSlicer",
+    "LoadedTimeline",
     "PivotSlicer",
     "Slicer",
     "Timeline",

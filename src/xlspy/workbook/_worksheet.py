@@ -124,6 +124,8 @@ class Worksheet:
         self._tables = TableList()
         self._charts: list[Chart] = []
         self._pivots: list[Any] = []
+        self._pivot_slicers: list[Any] = []
+        self._timelines: list[Any] = []
         self._saved_pivots: list[Any] | None = None
         self._images: list[Image] = []
         self._drawing_sources: list[tuple[str, int, Any]] = []
@@ -488,6 +490,16 @@ class Worksheet:
     def pivots(self) -> list[Any]:
         """The pivot tables loaded from the sheet (XLSX); remove one to delete it at save."""
         return self._pivots
+
+    @property
+    def pivot_slicers(self) -> list[Any]:
+        """The pivot slicers loaded from the sheet (read-only)."""
+        return self._pivot_slicers
+
+    @property
+    def timelines(self) -> list[Any]:
+        """The timelines loaded from the sheet (read-only)."""
+        return self._timelines
 
     @property
     def images(self) -> list[Image]:
