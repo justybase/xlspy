@@ -443,7 +443,7 @@ report.
 | Print settings, print area, titles, breaks, headers | Yes | Yes |
 | Row and column groups (`row_groups`, `column_groups`) | Yes | Yes |
 | Classic cell notes (`Comment`) | Yes | Yes |
-| Microsoft 365 threaded comments (`ThreadedComment`) | Yes (read/write) | Read; edit via `XlsbUpdater` or a loaded workbook (the writer refuses new conversations) |
+| Microsoft 365 threaded comments (`ThreadedComment`) | Yes (read/write) | Yes (read/write; edit via `XlsbUpdater` or a loaded workbook too) |
 | User-defined names, sheet/workbook protection | Yes | Yes |
 | Ignored error checks (`IgnoredError`) | Yes | Yes |
 | Formula text reading (`data_only=False`) | Yes | Yes (supported BIFF12 tokens below) |
@@ -464,7 +464,7 @@ report.
 | Table slicers (`Slicer`) | Yes | Yes |
 | Headings, zero values, right-to-left (`show_row_col_headers`, `show_zero_values`, `right_to_left`) | Yes | Yes |
 | Pivot tables (`PivotTable`, compact layout) | Yes | Yes (no dates, booleans or NaN in the fields) |
-| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Preserved only |
+| Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Read into the model; edits refused at save |
 | Pivot-table slicers, timelines | No | No |
 
 ## Pivot tables (XLSX and XLSB)
@@ -590,11 +590,10 @@ with XlsxWriter("review.xlsx") as writer:
 `XlsxWriter` writes the conversation and the classic note Excel uses to link
 it to the cell. Excel hides that companion note, so `Cell.comment` and
 `get_comments()` return only real classic notes. A cell holds either a note or
-a conversation, not both. `XlsbWriter` refuses the option for new workbooks,
-but the conversation parts are the same XML parts in an XLSB package, so
-`XlsbUpdater.set_threaded_comments()` — and a loaded XLSB workbook's
-`Cell.threaded_comment` — edit existing conversations there too, companion
-notes included.
+a conversation, not both. The conversation parts are the same XML parts in
+an XLSB package, so both writers write them (the XLSB writer with binary
+companion notes), and `XlsbUpdater.set_threaded_comments()` — like a loaded
+XLSB workbook's `Cell.threaded_comment` — edits existing conversations too.
 
 For binary workbooks use `XlsbWriter("review.xlsb")`; the same metadata API
 is available. `comments` is also accepted by `write_dataframe()`, `to_xlsx()`

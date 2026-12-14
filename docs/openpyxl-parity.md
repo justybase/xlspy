@@ -250,8 +250,12 @@ Usability gap fixes, each covered by `tests/test_openpyxl_model_parity.py`:
   editable, removing a pivot deletes its parts and report cells, and removing
   its sheet takes it along. Compact-layout reports are recomputed at save.
   Calculated/grouped fields and field additions/removals are refused.
-- Threaded comments are edited in XLSB too (`XlsbUpdater`), not only read;
+- Threaded comments are edited in XLSB too (`XlsxUpdater`/`XlsbUpdater`), not only read;
   `XlsbWriter` still refuses new conversations.
+
+**Format symmetry — next release**
+- `XlsbWriter` writes threaded comments for new workbooks, and loaded XLSB
+  pivots are read into `ws.pivots` (edits refused at save, parts preserved).
 
 **Long tail**
 - Ignored errors and pivot tables are supported; external links are read-only.

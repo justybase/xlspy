@@ -156,7 +156,7 @@ silently.
 | Conditional formatting | yes | yes | yes ⁴ | yes ⁴ |
 | Tables | yes | yes | yes | yes ⁵ |
 | Charts, images | yes | add, edit ⁶ | yes | add, remove |
-| Pivot tables | yes | edit, remove ⁸ | preserved | preserved |
+| Pivot tables | yes | edit, remove ⁸ | yes (read-only) | preserved, edits refused ⁸ |
 | Auto filter range | yes | yes | yes | yes ⁷ |
 | Document properties | yes | yes | yes | yes |
 | Add, remove, rename and reorder sheets | yes | yes | yes | yes |
@@ -220,8 +220,9 @@ its report cells. Adding or removing value fields, pivots with calculated or
 grouped fields, `'show values as'` calculations and unsupported aggregations
 raise `UnsupportedFeatureError` at save, before anything is written. Removing
 a sheet that holds a pivot takes the pivot with it; removing the sheet a
-pivot on another sheet reads from is refused. XLSB pivots are preserved
-untouched.
+pivot on another sheet reads from is refused. In XLSB the pivot is read into
+`ws.pivots` the same way, but editing or removing it cannot be saved yet and
+raises `UnsupportedFeatureError`; untouched, its parts keep their bytes.
 
 Where a loaded XLSB refuses an edit, `XlsbUpdater` may support it, or the
 workbook can be built with `Workbook()` and saved as `.xlsb`.

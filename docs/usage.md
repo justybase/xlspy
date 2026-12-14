@@ -33,6 +33,9 @@ xlspy validate report.xlsx
 xlspy convert report.xlsx report.xlsb
 xlspy extract report.xlsx --sheet Sales --format csv --output sales.csv
 xlspy extract report.xlsb --sheet Sales --format jsonl --limit 1000 > sales.jsonl
+xlspy extract report.xlsx --all-sheets --format csv --output sheets/
+xlspy replace report.xlsx --sheet Sales --from sales.csv --in-place
+xlspy convert report.xlsx report.xlsb --values-only
 xlspy diff before.xlsx after.xlsx --json
 ```
 
@@ -46,6 +49,14 @@ loading the workbook model, so it stays within bounded memory on large
 sheets; `--sheet`/`--sheet-index` picks the sheet (required when a workbook
 has several), `--formulas` writes formula text instead of cached values and
 `--limit` caps the data rows. Output to a file is published atomically.
+With `--all-sheets`, `--output` names a directory and each sheet becomes one
+file in it. `replace` streams a CSV, JSONL or JSON file into one worksheet
+of an existing workbook (the sheet's other data and the workbook's objects
+stay), writing to `--output` or back to the file itself with `--in-place`;
+text is preserved unless `--coerce` converts numbers, booleans and ISO
+dates. `convert --values-only` streams cell values between formats without
+loading the model (styles and objects are not carried).
+
 `diff` compares two workbooks cell by cell (cached values), the same way `CI`
 compares golden files: it prints the differing cells (capped by
 `--max-diffs`, all of them counted) and exits `0` when the workbooks match
