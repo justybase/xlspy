@@ -134,6 +134,7 @@ def test_loaded_slicers_and_timelines_are_read(tmp_path):
             assert slicer.field == "OrderDate"
             assert slicer.pivot_name == "PivotExcel"
             assert slicer.selected_items == (0, 1, 2)
+            assert slicer.caption == "OrderDate"
             # The package origins are recorded for lifecycle cleanup at save.
             assert slicer._cache_part and slicer._cache_part.startswith("xl/slicerCaches/")
             assert slicer._part.startswith("xl/slicers/")
@@ -145,6 +146,7 @@ def test_loaded_slicers_and_timelines_are_read(tmp_path):
             assert timeline.name == "OrderDateTimeline"
             assert timeline._cache_part.startswith("xl/timelineCaches/")
             assert timeline._anchor_name == "OrderDateTimeline"
+            assert timeline.caption == "OrderDate"
             assert timeline.start.isoformat() == "2024-01-01"
             assert timeline.end.isoformat() == "2025-01-01"
         finally:

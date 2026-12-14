@@ -474,12 +474,13 @@ def timeline_frame_xml(timeline: Timeline, object_id: int) -> str:
     )
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class LoadedPivotSlicer:
     """A pivot slicer read from a loaded workbook (``ws.pivot_slicers``).
 
     ``selected_items`` are the shared-cache indexes currently selected.
-    Loaded slicers are informational: editing them is not saved yet.
+    Editing ``selected_items``, ``name`` or ``caption`` (or removing the
+    object from ``ws.pivot_slicers``) is saved when the workbook is saved.
     """
 
     name: str
@@ -489,6 +490,7 @@ class LoadedPivotSlicer:
     tab_id: int = 0
     selected_items: tuple[int, ...] = ()
     item_count: int = 0
+    caption: str = ""
     # Where this slicer lives in the package it was loaded from, so removing
     # its pivot (or its sheet) can take the slicer with it.
     _part: str | None = _dc_field(default=None, repr=False, compare=False)
@@ -498,9 +500,13 @@ class LoadedPivotSlicer:
     _anchor_name: str | None = _dc_field(default=None, repr=False, compare=False)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class LoadedTimeline:
-    """A timeline read from a loaded workbook (``ws.timelines``), bounds included."""
+    """A timeline read from a loaded workbook (``ws.timelines``), bounds included.
+
+    Editing ``start``/``end``, ``name`` or ``caption`` (or removing the
+    object from ``ws.timelines``) is saved when the workbook is saved.
+    """
 
     name: str
     cache_name: str
@@ -509,6 +515,7 @@ class LoadedTimeline:
     tab_id: int = 0
     start: _datetime.date | None = None
     end: _datetime.date | None = None
+    caption: str = ""
     _part: str | None = _dc_field(default=None, repr=False, compare=False)
     _cache_part: str | None = _dc_field(default=None, repr=False, compare=False)
     _sheet_part: str | None = _dc_field(default=None, repr=False, compare=False)

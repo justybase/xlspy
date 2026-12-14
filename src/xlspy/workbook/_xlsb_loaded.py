@@ -24,7 +24,7 @@ from ._xlsb_tables import plan_tables, sync_tables
 if TYPE_CHECKING:
     from ._workbook import Workbook
     from ._worksheet import Worksheet
-from ._objects import _object_values, check_unread, object_signatures, remember_pivots
+from ._objects import _object_values, check_unread, object_signatures, remember_pivots, remember_slicers
 from ._xlsb_layout import changed_groups, layout_state, patch_layout, save_builtin_names
 
 
@@ -45,6 +45,7 @@ def remember_saved_state(sheet: Worksheet) -> None:
     sheet._saved_layout = layout_state(sheet)
     remember_drawing_objects(sheet)
     remember_pivots(sheet)
+    remember_slicers(sheet)
 
 
 def remember_workbook_state(workbook: Workbook) -> None:

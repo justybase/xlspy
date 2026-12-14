@@ -127,6 +127,8 @@ class Worksheet:
         self._pivot_slicers: list[Any] = []
         self._timelines: list[Any] = []
         self._saved_pivots: list[Any] | None = None
+        self._saved_pivot_slicers: list[Any] = []
+        self._saved_timelines: list[Any] = []
         self._images: list[Image] = []
         self._drawing_sources: list[tuple[str, int, Any]] = []
         self._saved_drawing_objects: list[Any] | None = None
@@ -493,12 +495,12 @@ class Worksheet:
 
     @property
     def pivot_slicers(self) -> list[Any]:
-        """The pivot slicers loaded from the sheet (read-only)."""
+        """The pivot slicers loaded from the sheet; edit or remove one to change it at save."""
         return self._pivot_slicers
 
     @property
     def timelines(self) -> list[Any]:
-        """The timelines loaded from the sheet (read-only)."""
+        """The timelines loaded from the sheet; edit or remove one to change it at save."""
         return self._timelines
 
     @property

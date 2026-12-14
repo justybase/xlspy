@@ -537,6 +537,7 @@ def _attach_timelines(package: Any, sheet: Any, sheet_path: str, workbook_part: 
                     tab_id=tab_id,
                     start=info["start"],
                     end=info["end"],
+                    caption=element.get("caption") or "",
                     _part=target,
                     _cache_part=info.get("part"),
                     _sheet_part=sheet_path,
@@ -578,6 +579,7 @@ def read_pivot_slicers(
                     tab_id=tab_id,
                     selected_items=info["selected"],
                     item_count=info["item_count"],
+                    caption=element.get("caption") or "",
                     _part=target,
                     _cache_part=info.get("part"),
                     _sheet_part=sheet_path,
@@ -588,18 +590,19 @@ def read_pivot_slicers(
     _attach_timelines(package, sheet, sheet_path, "xl/workbook.xml", rows)
 
 
-def _decode_slicer_part_xlsb(data: bytes) -> list[tuple[str, str]]:
-    """``(slicer name, cache name)`` per BrtBeginSlicer in a slicers part."""
+def _decode_slicer_part_xlsb(data: bytes) -> list[tuple[str, str, str]]:
+    """``(slicer name, cache name, caption)`` per BrtBeginSlicer in a slicers part."""
     found = []
     for record, payload in records(data):
         if record.record_id != 0x43B or len(payload) < 17:
             continue
         try:
             name, offset = read_wide(payload, 17)
-            cache, _end = read_wide(payload, offset)
+            cache, offset = read_wide(payload, offset)
+            caption, _end = read_wide(payload, offset)
         except (ValueError, struct.error, UnicodeDecodeError):
             continue
-        found.append((name or "", cache or ""))
+        found.append((name or "", cache or "", caption or ""))
     return found
 
 
@@ -648,7 +651,7 @@ def read_pivot_slicers_xlsb(package: Any, sheet: Any, sheet_path: str) -> None:
         for target, kind, _rid in rows:
             if kind.rsplit("/", 1)[-1] != "slicer" or not package.has(target):
                 continue
-            for slicer_name, cache_name in _decode_slicer_part_xlsb(package.get(target)):
+            for slicer_name, cache_name, caption in _decode_slicer_part_xlsb(package.get(target)):
                 info = caches.get(cache_name.casefold())
                 if info is None:
                     continue
@@ -662,6 +665,7 @@ def read_pivot_slicers_xlsb(package: Any, sheet: Any, sheet_path: str) -> None:
                         tab_id=tab_id,
                         selected_items=info["selected"],
                         item_count=info["item_count"],
+                        caption=caption,
                         _part=target,
                         _cache_part=info.get("part"),
                         _sheet_part=sheet_path,

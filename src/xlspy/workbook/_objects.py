@@ -122,11 +122,43 @@ def remember_pivots(sheet: Any) -> None:
     sheet._saved_pivots = list(sheet._pivots)
 
 
+def slicer_signature(slicer: Any) -> tuple:
+    """The editable facts of a loaded pivot slicer, for change detection."""
+    return (
+        slicer.name,
+        slicer.cache_name,
+        slicer.caption,
+        tuple(slicer.selected_items),
+        slicer.field,
+        slicer.pivot_name,
+    )
+
+
+def timeline_signature(timeline: Any) -> tuple:
+    """The editable facts of a loaded timeline, for change detection."""
+    return (
+        timeline.name,
+        timeline.cache_name,
+        timeline.caption,
+        timeline.start,
+        timeline.end,
+        timeline.field,
+        timeline.pivot_name,
+    )
+
+
+def remember_slicers(sheet: Any) -> None:
+    """Snapshot the loaded pivot slicers and timelines with their editable facts."""
+    sheet._saved_pivot_slicers = [(obj, slicer_signature(obj)) for obj in sheet._pivot_slicers]
+    sheet._saved_timelines = [(obj, timeline_signature(obj)) for obj in sheet._timelines]
+
+
 def mark_objects_saved(sheet: Any) -> None:
     from ._drawings import remember_drawing_objects
 
     remember_drawing_objects(sheet)
     remember_pivots(sheet)
+    remember_slicers(sheet)
     sheet._saved_object_counts = {name: len(_object_values(sheet, name)) for name in _OBJECT_LISTS}
     sheet._saved_object_signatures = object_signatures(sheet)
     sheet._saved_print_settings = print_settings_for(sheet)
