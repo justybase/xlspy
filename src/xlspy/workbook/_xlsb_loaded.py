@@ -128,9 +128,8 @@ def _reject_unsupported_sheet_edits(sheet: Worksheet) -> None:
     for pivot in sheet._pivots:
         if not pivot._is_edited():
             continue
-        saved_count = len(pivot._saved_signature[4]) if pivot._saved_signature else len(pivot.data_fields)
-        if len(pivot.data_fields) != saved_count:
-            raise UnsupportedFeatureError("adding or removing value fields of a loaded XLSB pivot is not supported yet")
+        # Adding/removing value fields is refused (or allowed) by
+        # check_pivot_edits, which also runs for XLSX.
         if not pivot.supports_edit:
             raise UnsupportedFeatureError(
                 f"pivot {pivot.name!r} cannot be edited: {pivot.unsupported_reason or 'not supported'}"

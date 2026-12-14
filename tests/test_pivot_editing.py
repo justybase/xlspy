@@ -427,17 +427,106 @@ def test_editing_an_xlsb_pivot_rerenders(tmp_path):
     assert rows[9][1] == 100.0
 
 
-def test_adding_a_value_field_to_an_xlsb_pivot_is_refused(tmp_path):
+def test_adding_a_value_field_to_an_xlsb_pivot_regenerates_its_layout(tmp_path):
     path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    with zipfile.ZipFile(path) as archive:
+        before = archive.read("xl/pivotTables/pivotTable1.bin")
     workbook = load_workbook(path)
     try:
         from xlspy import LoadedPivotField
 
         workbook["Data"].pivots[0].data_fields.append(LoadedPivotField("Units", "sum"))
-        with pytest.raises(UnsupportedFeatureError, match="XLSB"):
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert [(d.field, d.function) for d in pivot.data_fields] == [("Sales", "average"), ("Units", "sum")]
+        assert pivot.location == "A8:G13"
+        assert workbook["Data"]["C11"].value == 2.0  # North Q1: sum of Units, re-rendered
+    finally:
+        workbook.close()
+    # Only the location and field sections were regenerated: the bytes before
+    # the location record and from the style record on are untouched.
+    from xlspy.biff_utils import iter_records
+
+    with zipfile.ZipFile(path) as archive:
+        after = archive.read("xl/pivotTables/pivotTable1.bin")
+
+    def span(data, record_id):
+        record = next(r for r in iter_records(data) if r.record_id == record_id)
+        return record.header_start, data[record.data_end :]
+
+    loc_before, _ = span(before, 0x13A)
+    assert after[:loc_before] == before[:loc_before]
+    _, tail_before = span(before, 0x201)
+    _, tail_after = span(after, 0x201)
+    assert tail_after == tail_before
+
+
+def test_removing_a_value_field_from_an_xlsb_pivot(tmp_path):
+    path = tmp_path / "book.xlsb"
+    table = ExcelTable("SalesTable", "A1:D5")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[
+                PivotTable(
+                    source=table,
+                    rows="Region",
+                    values=[PivotValue("Sales", "sum"), PivotValue("Units", "sum")],
+                    location="A7",
+                )
+            ],
+        )
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert [d.field for d in pivot.data_fields] == ["Sales", "Units"]
+        pivot.data_fields.pop(1)
+        workbook.save(path)
+    finally:
+        workbook.close()
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert [(d.field, d.function) for d in pivot.data_fields] == [("Sales", "sum")]
+        # One value field again: the two-column report fits the original shape.
+        assert pivot.location == "A7:B10"
+        assert workbook["Data"]["B8"].value == 250  # North total sales
+    finally:
+        workbook.close()
+
+
+def test_adding_a_value_field_without_a_source_table_is_refused(tmp_path):
+    # A pivot whose source sheet was removed from the model cannot be
+    # re-rendered, so its layout cannot be regenerated: refuse before writing.
+    path = tmp_path / "book.xlsb"
+    table = ExcelTable("SalesTable", "A1:D5")
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            ROWS,
+            tables=[table],
+            pivots=[PivotTable(source=table, rows="Region", values="Sales", location="A3", sheet="Summary")],
+        )
+        writer.add_sheet("Summary")
+        writer.write_sheet([])
+    before = path.read_bytes()
+    workbook = load_workbook(path)
+    try:
+        from xlspy import LoadedPivotField
+
+        workbook.remove(workbook["Data"])
+        workbook["Summary"].pivots[0].data_fields.append(LoadedPivotField("Units", "sum"))
+        with pytest.raises(UnsupportedFeatureError, match="compact"):
             workbook.save(path)
     finally:
         workbook.close()
+    assert path.read_bytes() == before
 
 
 def test_removing_an_xlsb_pivot_deletes_its_parts(tmp_path):

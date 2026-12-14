@@ -25,7 +25,7 @@ from xml.etree import ElementTree as ET
 from .._metadata import PKG_REL, element_bytes as _bytes
 from .._package_handle import PackageHandle
 from .._xlsb_metadata import records as _xlsb_records, wide_string as _wide
-from .._xlsb_pivots import _XLSB_SUBTOTAL_CODES, _trailing_pair
+from .._xlsb_pivots import _XLSB_SUBTOTAL_CODES, _trailing_pair, pivot_layout_bin, pivot_location_payload
 from ..biff_utils import build_record as _build
 from ..exceptions import UnsupportedFeatureError
 from ..pivots import (
@@ -120,11 +120,16 @@ def check_pivot_edits(workbook: Any) -> None:
             if not isinstance(pivot.autofit_columns, bool):
                 raise TypeError("pivot autofit_columns must be a bool")
             saved_fields = pivot._saved_signature[4] if pivot._saved_signature else ()
-            if len(pivot.data_fields) != len(saved_fields) and not _feeder_eligible(pivot):
-                raise UnsupportedFeatureError(
-                    f"pivot {pivot.name!r}: adding or removing value fields needs a compact "
-                    "layout (one row field, at most one column field, no hidden items)"
-                )
+            if len(pivot.data_fields) != len(saved_fields):
+                # Regenerating the layout sections needs a full fresh render;
+                # without one the definition would stop matching the cache.
+                rendered = _rerender(workbook, sheet, pivot) if _feeder_eligible(pivot) else None
+                if rendered is None or rendered[2] is None:
+                    raise UnsupportedFeatureError(
+                        f"pivot {pivot.name!r}: adding or removing value fields needs a compact "
+                        "layout (one row field, at most one column field, no hidden items) "
+                        "over a source table this workbook holds"
+                    )
             if not pivot.data_fields:
                 raise ValueError(f"pivot {pivot.name!r} needs at least one value field")
             for entry, _saved in zip(pivot.data_fields, saved_fields, strict=False):
@@ -922,8 +927,58 @@ def remove_loaded_xlsb_pivots(workbook: Any, updater: Any) -> dict[str, dict[str
     return clears_by_sheet
 
 
-def _patch_xlsb_pivot_table(data: bytes, pivot: Any, fmt_ids: list[int | None]) -> bytes:
+def _record_span(data: bytes, begin_id: int, end_id: int, what: str) -> tuple[int, int]:
+    """The byte span of the single ``begin_id``...``end_id`` block in a binary part."""
+    records = list(_xlsb_records(data))
+    begins = [index for index, (record, _payload) in enumerate(records) if record.record_id == begin_id]
+    if len(begins) != 1:
+        raise UnsupportedFeatureError(f"cannot regenerate the {what} of an XLSB pivot part with {len(begins)} blocks")
+    begin = begins[0]
+    end = next(
+        (index for index in range(begin, len(records)) if records[index][0].record_id == end_id),
+        None,
+    )
+    if end is None:
+        raise UnsupportedFeatureError(f"cannot regenerate the {what} of an XLSB pivot part: block is unterminated")
+    return records[begin][0].header_start, records[end][0].data_end
+
+
+def _regenerate_xlsb_layout(data: bytes, render: Any, fmt_ids: list[int | None]) -> bytes:
+    """Replace an XLSB pivot's location and field/item sections with a fresh render's.
+
+    Used when value fields were added or removed: the view header, style and
+    extension records stay untouched, only BrtBeginSXLocation and the
+    BrtBeginSXVD...BrtEndSXDIS span follow the new layout (as the writer emits
+    them), mirroring ``_regenerate_sections`` for XLSX.
+    """
+    loc_start, loc_end = _record_span(data, 0x13A, 0x139, "location")
+    layout_start, layout_end = _record_span(data, 0x11F, 0x128, "field sections")
+    if loc_end > layout_start:
+        raise UnsupportedFeatureError("cannot regenerate the field sections of an XLSB pivot part out of order")
+    location = _build(0x13A, pivot_location_payload(render)) + _build(0x139)
+    return (
+        data[:loc_start] + location + data[loc_end:layout_start] + pivot_layout_bin(render, fmt_ids) + data[layout_end:]
+    )
+
+
+def _patch_xlsb_location(data: bytes, render: Any) -> bytes:
+    """Replace only the BrtBeginSXLocation payload, as XLSX patches the location element."""
+    start, end = _record_span(data, 0x13A, 0x139, "location")
+    return data[:start] + _build(0x13A, pivot_location_payload(render)) + _build(0x139) + data[end:]
+
+
+def _patch_xlsb_pivot_table(
+    data: bytes,
+    pivot: Any,
+    fmt_ids: list[int | None],
+    layout_render: Any = None,
+    location_render: Any = None,
+) -> bytes:
     """Rewrite the SXView, SXDI and style records of an edited XLSB pivot part."""
+    if layout_render is not None:
+        data = _regenerate_xlsb_layout(data, layout_render, fmt_ids)
+    elif location_render is not None:
+        data = _patch_xlsb_location(data, location_render)
     out: list[bytes] = []
     last = 0
     di_index = 0
@@ -980,15 +1035,28 @@ def save_pivot_edits_xlsb(workbook: Any, updater: Any) -> None:
     rerenders: dict[int, tuple[dict[str, Any], tuple[str, int, int] | None, Any]] = {}
     for sheet, pivot in edits:
         rendered = _rerender(workbook, sheet, pivot)
-        if rendered is not None and rendered[1] is None:
+        if rendered is not None:
             rerenders[id(pivot)] = rendered
     package = _Package(updater)
     for _sheet, pivot in edits:
         data = package.get(pivot._part)
         if data is None:
             continue
+        rendered = rerenders.get(id(pivot))
+        saved_count = len(pivot._saved_signature[4]) if pivot._saved_signature else len(pivot.data_fields)
+        layout_render = rendered[2] if rendered and len(pivot.data_fields) != saved_count else None
+        if len(pivot.data_fields) != saved_count and layout_render is None:
+            # check_pivot_edits refuses this before anything is written; refuse
+            # here too so a staged package is never committed half-patched.
+            raise UnsupportedFeatureError(
+                f"pivot {pivot.name!r}: adding or removing value fields needs a compact layout "
+                "over a source table this workbook holds"
+            )
+        location_render = rendered[2] if rendered and rendered[1] is not None and layout_render is None else None
         fmt_ids = _fmt_ids_for(workbook, pivot)
-        package.set(pivot._part, _patch_xlsb_pivot_table(data, pivot, fmt_ids))
+        package.set(pivot._part, _patch_xlsb_pivot_table(data, pivot, fmt_ids, layout_render, location_render))
+        if rendered is not None and rendered[1] is not None:
+            pivot.location = rendered[1][0]
     package.commit()
     by_sheet: dict[str, dict[str, Any]] = {}
     for sheet, pivot in edits:

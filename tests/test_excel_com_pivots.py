@@ -421,9 +421,10 @@ def test_excel_reads_an_edited_multi_field_pivot(tmp_path, excel):
         _retry(lambda: workbook.Close(False))
 
 
-def test_excel_reads_a_pivot_with_an_added_value_field(tmp_path, excel):
-    path = tmp_path / "added.xlsx"
-    _write(path, {"rows": "Region", "columns": "Quarter", "values": "Sales"}, XlsxWriter)
+@pytest.mark.parametrize(("writer", "extension"), WRITERS)
+def test_excel_reads_a_pivot_with_an_added_value_field(tmp_path, excel, writer, extension):
+    path = tmp_path / f"added.{extension}"
+    _write(path, {"rows": "Region", "columns": "Quarter", "values": "Sales"}, writer)
     book = load_workbook(path)
     try:
         from xlspy import LoadedPivotField

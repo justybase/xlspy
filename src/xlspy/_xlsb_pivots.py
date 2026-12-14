@@ -323,12 +323,11 @@ def _field_list(fields: list[int]) -> bytes:
     )
 
 
-def pivot_table_bin(render: PivotRender, data_field_format_ids: list[int | None]) -> bytes:
-    """The pivot table definition; ``data_field_format_ids`` are the styles.bin number formats."""
-    pivot = render.pivot
+def pivot_location_payload(render: PivotRender) -> bytes:
+    """The BrtBeginSXLocation payload for a rendered pivot."""
     first_col, first_row, last_col, last_row = parse_cell_range(render.ref)
     pages = len(render.filter_indices)
-    location = struct.pack(
+    return struct.pack(
         "<9I",
         first_row,
         last_row,
@@ -340,20 +339,19 @@ def pivot_table_bin(render: PivotRender, data_field_format_ids: list[int | None]
         pages,
         1 if pages else 0,
     )
+
+
+def pivot_layout_bin(render: PivotRender, data_field_format_ids: list[int | None]) -> bytes:
+    """Everything between BrtBeginSXLocation and BrtBeginSXStyle: the field and item sections.
+
+    A loaded XLSB pivot whose value fields were added or removed gets this
+    span (and the location) regenerated from a fresh render, while its view
+    header, style and extension records stay untouched.
+    """
+    pivot = render.pivot
+    pages = len(render.filter_indices)
     data_fields = set(render.value_indices)
-    parts = [
-        _header("table", render.pivot_id, render.plan.name),
-        build_record(
-            _VIEW,
-            _view_prefix(pivot.autofit_columns)
-            + struct.pack("<I", render.cache_id)
-            + wide_string(render.plan.name)
-            + wide_string(pivot.data_caption),
-        ),
-        build_record(_LOCATION, location),
-        build_record(_END_LOCATION),
-        build_record(_VDS, struct.pack("<I", len(render.column_names))),
-    ]
+    parts = [build_record(_VDS, struct.pack("<I", len(render.column_names)))]
     for index in range(len(render.column_names)):
         axis = 0
         if index == render.row_field:
@@ -406,9 +404,28 @@ def pivot_table_bin(render: PivotRender, data_field_format_ids: list[int | None]
         parts.append(build_record(_DI, payload))
         parts.append(build_record(_END_DI))
     parts.append(build_record(_END_DIS))
-    parts.append(build_record(_STYLE, struct.pack("<H", _STYLE_FLAGS) + wide_string(pivot.style)))
-    parts.append(_VIEW_TAIL)
-    parts.append(build_record(_END_VIEW))
+    return b"".join(parts)
+
+
+def pivot_table_bin(render: PivotRender, data_field_format_ids: list[int | None]) -> bytes:
+    """The pivot table definition; ``data_field_format_ids`` are the styles.bin number formats."""
+    pivot = render.pivot
+    parts = [
+        _header("table", render.pivot_id, render.plan.name),
+        build_record(
+            _VIEW,
+            _view_prefix(pivot.autofit_columns)
+            + struct.pack("<I", render.cache_id)
+            + wide_string(render.plan.name)
+            + wide_string(pivot.data_caption),
+        ),
+        build_record(_LOCATION, pivot_location_payload(render)),
+        build_record(_END_LOCATION),
+        pivot_layout_bin(render, data_field_format_ids),
+        build_record(_STYLE, struct.pack("<H", _STYLE_FLAGS) + wide_string(pivot.style)),
+        _VIEW_TAIL,
+        build_record(_END_VIEW),
+    ]
     return b"".join(parts)
 
 
@@ -491,9 +508,7 @@ def decode_pivot_cache(
                 except ValueError:
                     shared[current_field].append(None)
                 else:
-                    shared[current_field].append(
-                        stamp.date() if stamp.time() == datetime.min.time() else stamp
-                    )
+                    shared[current_field].append(stamp.date() if stamp.time() == datetime.min.time() else stamp)
             else:
                 shared[current_field].append(None)
     return names, source_name, source_sheet, source_ref, {i: tuple(v) for i, v in shared.items()}
