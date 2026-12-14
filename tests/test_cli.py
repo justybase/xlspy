@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from xlspy import Comment, ThreadedComment, XlsbWriter, XlsxWriter, load_workbook
+from xlspy import Comment, ExcelReader, ThreadedComment, XlsbWriter, XlsxWriter, load_workbook
 from xlspy.cli import main
 
 
@@ -202,6 +202,80 @@ def test_diff_sheet_and_max_diffs(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Data!A2" in out and "1 more difference" in out
     assert main(["diff", str(left), str(right), "--sheet", "Other"]) == 0
+
+
+def test_extract_all_sheets(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    out_dir = tmp_path / "out"
+    assert main(["extract", str(source), "--all-sheets", "-o", str(out_dir)]) == 0
+    assert sorted(p.name for p in out_dir.iterdir()) == ["Data.csv", "Other.csv"]
+    assert (out_dir / "Other.csv").read_text(encoding="utf-8").strip() == "z"
+    assert "Extracted" in capsys.readouterr().err
+
+
+def test_extract_all_sheets_needs_a_directory(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    assert main(["extract", str(source), "--all-sheets"]) == 1
+    assert "directory" in capsys.readouterr().err
+
+
+def test_replace_from_csv(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    data = tmp_path / "data.csv"
+    data.write_text("A,B\n9,x\n8,y\n", encoding="utf-8")
+    output = tmp_path / "out.xlsx"
+    assert main(["replace", str(source), "--sheet", "Data", "--from", str(data), "-o", str(output)]) == 0
+    assert "Replaced Data" in capsys.readouterr().err
+    with ExcelReader(str(output)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[0] == ["A", "B"]
+    assert rows[1][0] == "9" and rows[1][1] == "x"  # text preserved without --coerce
+    # The source file is untouched without --in-place.
+    with ExcelReader(str(source)) as reader:
+        assert reader.read_all("Data")[1][0] == 1.0
+
+
+def test_replace_coerces_types(tmp_path):
+    source = _data_book(tmp_path / "book.xlsx")
+    data = tmp_path / "data.csv"
+    data.write_text("N,B,D\n42,true,2024-01-02\n3.5,false,\n", encoding="utf-8")
+    assert main(["replace", str(source), "--sheet", "Data", "--from", str(data), "--coerce", "--in-place"]) == 0
+    with ExcelReader(str(source)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[1][0] == 42 and rows[1][1] is True
+    assert rows[1][2].isoformat().startswith("2024-01-02")
+    assert rows[2][0] == 3.5 and rows[2][2] is None
+
+
+def test_replace_from_jsonl_objects(tmp_path):
+    source = _data_book(tmp_path / "book.xlsx")
+    data = tmp_path / "data.jsonl"
+    data.write_text('{"A": 7, "B": "seven"}\n{"A": 8, "B": "eight"}\n', encoding="utf-8")
+    output = tmp_path / "out.xlsb"
+    assert main(["replace", str(source), "--sheet", "Data", "--from", str(data), "-o", str(output)]) == 0
+    with ExcelReader(str(output)) as reader:
+        rows = reader.read_all("Data")
+    assert rows[0] == ["A", "B"]
+    assert rows[1] == [7.0, "seven"]
+
+
+def test_replace_requires_output(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    data = tmp_path / "data.csv"
+    data.write_text("A\n1\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        main(["replace", str(source), "--sheet", "Data", "--from", str(data)])
+    assert error.value.code == 2
+
+
+def test_convert_values_only(tmp_path, capsys):
+    source = _data_book(tmp_path / "book.xlsx")
+    output = tmp_path / "values.xlsb"
+    assert main(["convert", str(source), str(output), "--values-only"]) == 0
+    with ExcelReader(str(output)) as reader:
+        assert reader.get_sheet_names() == ["Data", "Other"]
+        assert reader.read_all("Data")[1][1] == "x"
+    assert "values only" in capsys.readouterr().out
 
 
 def test_missing_command_is_a_usage_error():
