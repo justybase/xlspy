@@ -21,7 +21,7 @@ _GAPS_FILE = Path(__file__).with_name("expected_gaps.toml")
 def _open_gaps() -> dict[str, dict]:
     data = tomllib.loads(_GAPS_FILE.read_text(encoding="utf-8"))
     gaps = {}
-    for entry in data["gap"]:
+    for entry in data.get("gap", []):
         gap = entry["id"]
         if gap in gaps:
             raise RuntimeError(f"duplicate gap {gap} in {_GAPS_FILE.name}")

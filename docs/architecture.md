@@ -6,7 +6,8 @@ description: "How the reader, updater and writer paths fit together, and where t
 
 xlspy grew in three stages. Each stage still has code in the package, and the
 public API reaches more than one of them. This page maps which module does what,
-so changes go to the right place. It describes the code as of 2026-11-05.
+so changes go to the right place. It describes the code as of xlspy 1.3.0
+(2026-12-16); the decision records are in the [ADR index](adr/index.md).
 
 ## The three generations
 

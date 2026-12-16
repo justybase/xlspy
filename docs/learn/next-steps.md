@@ -48,7 +48,9 @@ No. The core read and write APIs are pure Python plus an optional Rust module.
 
 **Can I write `.xlsm`?**
 You can update an existing `.xlsm` with `XlsmUpdater` and preserve its VBA
-project. Creating a new macro-enabled workbook from scratch is not supported.
+project. To create a new `.xlsm`, embed an existing `vbaProject.bin` with
+`XlsxWriter.add_vba_project()` or `Workbook.add_vba_project()`; xlspy does not
+author VBA code from scratch.
 
 **Can I read `.xlsb` with other libraries?**
 Some tools read XLSB; many do not. If the file is for interchange, write XLSX.

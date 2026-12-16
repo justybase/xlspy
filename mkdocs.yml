@@ -87,6 +87,7 @@ nav:
   - Explanation:
       - Overview: explanation/index.md
       - Architecture: architecture.md
+      - Architecture decisions: adr/index.md
       - Benchmarks: benchmarks.md
       - Validation: validation.md
       - openpyxl parity: openpyxl-parity.md

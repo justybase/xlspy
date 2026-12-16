@@ -54,7 +54,7 @@ Python 3.11+ is required. The wheels include a Rust extension; set
 | Widest compatibility, web services, third-party readers | **XLSX** |
 | Fastest large export, smallest file, Excel-only consumers | **XLSB** |
 | Preserve an existing VBA project | Update the existing **XLSM** with `XlsmUpdater` |
-| A new macro-enabled workbook from scratch | Not supported — start from a template |
+| A new macro-enabled workbook | Embed an existing `vbaProject.bin` with `add_vba_project()` and save as `.xlsm` |
 
 `XlsxWriter` and `XlsbWriter` expose the same row, style, chart, table and
 option API. Switching format is normally just the class and the extension.
