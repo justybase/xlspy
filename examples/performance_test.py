@@ -246,14 +246,29 @@ def _run_python_fallback_worker(worker, *args):
     return seconds, extra
 
 
+def _source_version():
+    """The version of the source checkout this benchmark imports."""
+    try:
+        import pathlib
+        import tomllib
+
+        pyproject = pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml"
+        return tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def _versions():
     import xlspy
 
     versions = {"python": platform.python_version()}
-    try:
-        versions["xlspy"] = xlspy.__version__
-    except AttributeError:
-        versions["xlspy"] = "?"
+    xlspy_version = _source_version()
+    if xlspy_version is None:
+        try:
+            xlspy_version = xlspy.__version__
+        except AttributeError:
+            xlspy_version = "?"
+    versions["xlspy"] = xlspy_version
     for pkg in ("openpyxl", "xlsxwriter"):
         try:
             mod = __import__(pkg)

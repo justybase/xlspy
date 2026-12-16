@@ -313,6 +313,18 @@ def _git(src, *args):
         return None
 
 
+def _source_version(src):
+    """The version in the imported source tree's pyproject.toml, if present."""
+    try:
+        import pathlib
+        import tomllib
+
+        pyproject = pathlib.Path(src).resolve().parent / "pyproject.toml"
+        return tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
 def environment(args):
     sys.path.insert(0, args.src)
     import xlspy
@@ -326,7 +338,7 @@ def environment(args):
         "logical_cpus": os.cpu_count(),
         "python": sys.version.split()[0],
         "python_implementation": platform.python_implementation(),
-        "xlspy": getattr(xlspy, "__version__", None),
+        "xlspy": _source_version(args.src) or getattr(xlspy, "__version__", None),
         "xlspy_src": args.src,
         "git_commit": _git(args.src, "rev-parse", "HEAD"),
         "git_dirty": None if status is None else bool(status),
