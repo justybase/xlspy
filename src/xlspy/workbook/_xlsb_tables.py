@@ -387,9 +387,9 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
                 raise ValueError(f"table {excel.display_name!r} ({excel.ref}) overlaps the sheet's table ({other.ref})")
     patched = {}
     for index in sorted(edited - removed):
-        part = readable[index].part
-        assert part is not None and readable[index].data is not None
-        patched[part] = patch_table_part(
+        table_part = readable[index].part
+        assert table_part is not None and readable[index].data is not None
+        patched[table_part] = patch_table_part(
             cast(bytes, readable[index].data), _edit_for(sheet, saved[index], parsed[index])
         )
     new_columns = [table_column_names(excel, _header_row(sheet, excel)) for table, excel in final[len(kept) :]]

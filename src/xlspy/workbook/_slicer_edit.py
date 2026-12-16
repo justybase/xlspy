@@ -144,12 +144,14 @@ def _slicer_patch_xml_object(adapter: Any, obj: Any, old_name: str, tag: str) ->
         return
     start, end = spans[0]
     element = text[start:end]
-    opening = re.match(r"<[^>]*>", element).group(0)  # type: ignore[union-attr]
-    opening = _slicer_set_attr(opening, "name", obj.name)
+    opening_match = re.match(r"<[^>]*>", element)
+    if opening_match is None:
+        return
+    opening = _slicer_set_attr(opening_match.group(0), "name", obj.name)
     opening = _slicer_set_attr(opening, "caption", obj.caption)
     adapter.set(
         obj._part,
-        (text[:start] + opening + element[len(re.match(r"<[^>]*>", element).group(0)) :] + text[end:]).encode("utf-8"),
+        (text[:start] + opening + element[opening_match.end() :] + text[end:]).encode("utf-8"),
     )
 
 
@@ -244,7 +246,10 @@ def _slicer_write_selection_xml(adapter: Any, obj: Any) -> None:
         replacement = opening + items + f"</{prefix}items>"
         adapter.set(obj._cache_part, (text[: match.start()] + replacement + text[match.end() :]).encode("utf-8"))
         return
-    opening = re.match(r"<[^>]*>", match.group(0)).group(0)
+    opening_match = re.match(r"<[^>]*>", match.group(0))
+    if opening_match is None:
+        raise UnsupportedFeatureError(f"slicer {obj.name!r}: its cache items element cannot be parsed")
+    opening = opening_match.group(0)
     count = obj.item_count or int(_xml_attr_value(opening, "count") or 0)
     prefix = match.group(1) or ""
     items = "".join(_slicer_item_xml(prefix, index, obj.selected_items) for index in range(count))

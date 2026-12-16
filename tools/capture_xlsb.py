@@ -293,9 +293,7 @@ PIVOT_VARIANTS = {
     "pivot_two_row_two_values": _pivot_variant(
         rows=("Region", "Product"), values=(("Sales", XL_SUM), ("Units", XL_SUM))
     ),
-    "pivot_data_on_rows": _pivot_variant(
-        values=(("Sales", XL_SUM), ("Units", XL_SUM)), edit=_values_on_rows
-    ),
+    "pivot_data_on_rows": _pivot_variant(values=(("Sales", XL_SUM), ("Units", XL_SUM)), edit=_values_on_rows),
     "pivot_bool_row": _pivot_variant(rows=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_ROWS),
     "pivot_bool_column": _pivot_variant(
         rows=("Region",), columns=("Flag",), values=(("Sales", XL_SUM),), table_rows=_BOOL_ROWS

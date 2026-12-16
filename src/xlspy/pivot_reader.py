@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import datetime
 import struct
-from typing import Any
+from typing import Any, cast
 
 from ._metadata import local_name as _local
 from ._safe_xml import fromstring as safe_fromstring
@@ -509,7 +509,7 @@ def _date_or_none(raw: str | None) -> datetime.date | None:
 def _drawing_part(rows: list) -> str | None:
     for target, kind, _rid in rows:
         if kind.rsplit("/", 1)[-1] == "drawing":
-            return target
+            return cast(str, target)
     return None
 
 

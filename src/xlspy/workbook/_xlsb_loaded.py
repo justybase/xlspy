@@ -176,7 +176,7 @@ def _sync_sheet_list(workbook: Workbook, updater: Any) -> None:
     for name in updater.get_sheet_names():
         if name in workbook._loaded_worksheet_names and name not in kept:
             updater.remove_sheet(name)
-    renamed = [sheet for sheet in loaded if sheet.title != sheet._original_title]
+    renamed: list[Any] = [sheet for sheet in loaded if sheet.title != sheet._original_title]
     renamed.extend(
         chartsheet
         for chartsheet in workbook._chartsheets

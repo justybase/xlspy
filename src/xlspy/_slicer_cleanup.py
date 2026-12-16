@@ -18,9 +18,9 @@ from __future__ import annotations
 import html
 import re
 import struct
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 from xml.etree import ElementTree as ET
 
 from ._metadata import CT, PKG_REL
@@ -112,8 +112,8 @@ class _Adapter:
                 return None
             return self._package.get(path) if self._package.has(path) else None
         if self._staged:
-            return self._package.get(path)
-        return self._package.get(path) if self._package.has(path) else None
+            return cast(bytes | None, self._package.get(path))
+        return cast(bytes | None, self._package.get(path)) if self._package.has(path) else None
 
     def set(self, path: str, data: bytes) -> None:
         if self._updates is not None:
@@ -134,7 +134,7 @@ class _Adapter:
     # -- content types ------------------------------------------------------
     def _types(self) -> ET.Element:
         if self._staged:
-            return self._package.types
+            return cast(ET.Element, self._package.types)
         if self._types_root is None:
             data = self.get("[Content_Types].xml")
             self._types_root = safe_fromstring(data) if data else ET.Element(f"{{{CT}}}Types")
@@ -741,7 +741,7 @@ def _plan_removals(
     objects: list[_Object],
     removed_pivots: set[str],
     removed_sheets: set[str],
-    explicit: set[tuple[str, str]] = frozenset(),
+    explicit: Collection[tuple[str, str]] = frozenset(),
 ) -> tuple[list[_Object], dict[str, tuple[_Cache, set[str]]]]:
     """Which objects go, and which surviving caches lose a pivot entry."""
     to_remove: list[_Object] = []
@@ -767,18 +767,18 @@ def _drop_objects(adapter: _Adapter, to_remove: list[_Object]) -> list[str]:
     by_sheet: dict[str, set[tuple[str, str]]] = {}
     for obj in to_remove:
         by_sheet.setdefault(obj.sheet_part, set()).add((obj.kind, obj.name))
-    for sheet_part, names in by_sheet.items():
-        _remove_drawing_anchors(adapter, sheet_part, names)
+    for sheet_part, sheet_names in by_sheet.items():
+        _remove_drawing_anchors(adapter, sheet_part, sheet_names)
 
     by_part: dict[tuple[str, str], set[str]] = {}
     for obj in to_remove:
         by_part.setdefault((obj.part, obj.kind), set()).add(obj.name.casefold())
     dropped_parts: list[str] = []
-    for (part, kind), names in by_part.items():
+    for (part, kind), part_names in by_part.items():
         empty = (
-            _remove_bin_entries(adapter, part, names)
+            _remove_bin_entries(adapter, part, part_names)
             if part.endswith(".bin") and kind == "slicer"
-            else _remove_xml_entries(adapter, part, kind, names)
+            else _remove_xml_entries(adapter, part, kind, part_names)
         )
         if not empty:
             continue
@@ -848,11 +848,11 @@ def prune_slicers(
     if not removed_pivots and not removed_sheets and not explicit:
         return result
     caches = _discover_caches(adapter)
-    objects = _discover_objects(adapter, caches)
+    discovered = _discover_objects(adapter, caches)
     workbook = adapter.workbook_part()
     workbook_rids = {target: rid for target, _kind, rid in adapter.relationships(workbook) if rid}
 
-    to_remove, pruned_caches = _plan_removals(objects, removed_pivots, removed_sheets, explicit)
+    to_remove, pruned_caches = _plan_removals(discovered, removed_pivots, removed_sheets, explicit)
     if not to_remove and not pruned_caches:
         return result
 
