@@ -103,6 +103,13 @@ python tools/rust_coverage.py                 # the whole suite; --html for a br
 python tools/rust_coverage.py tests/test_native_fuzz_differential.py
 ```
 
+CI enforces an 85% line floor with `python tools/rust_coverage.py --lcov --fail-under-lines 85`
+(a starting ratchet: raise the floor as coverage grows). Python changes also have
+to keep at least 90% of changed executable lines under `src/xlspy/` covered; CI
+computes `coverage.json` from both backend runs and runs
+`python tools/diff_coverage.py --coverage coverage.json --min 90`
+(see [Tests](tests/README.md#coverage)).
+
 The fuzzers (`tests/test_native_fuzz.py`, and `tests/test_native_fuzz_differential.py`,
 which reads each damaged part through both backends and wants the same rows) run 300
 cases per part in CI. Before changing a reader, run them deeper:
@@ -135,6 +142,13 @@ zensical build --clean --strict        # or: zensical serve
   (`tests/test_no_duplicate_top_level_names.py`).
 - **Links.** Every relative link and anchor in the Markdown files resolves
   (`tests/test_docs_links.py`).
+- **Fresh documentation.** `tests/test_docs_freshness.py` keeps the README,
+  parity, performance and benchmark pages on the current version, requires the
+  new benchmark results to precede historical sections, and rejects stale
+  feature claims. The guide feature tables are generated from
+  `docs/feature-matrix.toml`; run `python tools/feature_matrix.py` after editing
+  it (`--check` fails when a marked block is stale, which
+  `tests/test_feature_matrix.py` also enforces).
 
 ## Refactoring and performance
 
@@ -147,6 +161,12 @@ python benchmarks/bench_io.py --out before.json
 # ... make the change, rebuild ...
 python benchmarks/bench_io.py --compare before.json --max-slowdown 1.03
 ```
+
+`benchmarks/bench_gate.py` covers the wider release set (writes, reads, model
+loads/saves, updater replacement, DataFrame export and pivot editing) on both
+backends, checks peak memory and native dispatch, and compares against a
+per-runner baseline (`--write-baseline`/`--baseline`). See
+[Benchmarks](docs/benchmarks.md) and [Performance](docs/performance.md#measure-your-own-workload).
 
 ## Commits and the changelog
 

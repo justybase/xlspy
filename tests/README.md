@@ -54,6 +54,8 @@ to vary test order. Reproduce a particular order with a fixed seed:
 python -m pytest --randomly-seed=12345
 ```
 
+## Coverage
+
 To measure coverage the way CI does, over both backends (the branch-coverage
 threshold, `fail_under` in `pyproject.toml`, is 90%; only explicit
 `pragma: no cover` lines are excluded):
@@ -62,7 +64,26 @@ threshold, `fail_under` in `pyproject.toml`, is 90%; only explicit
 python -m pytest --cov --cov-report=
 XLSPY_ACCEL=python python -m pytest --cov --cov-append --cov-report=
 python -m coverage report
+python -m coverage json -o coverage.json
+python tools/diff_coverage.py --coverage coverage.json --min 90
 ```
+
+`diff_coverage.py` checks the added executable lines under `src/xlspy/` against
+a git base (`origin/$GITHUB_BASE_REF` on pull requests, `HEAD^` locally) and
+fails below 90% by default. A branch with no changed executable source lines
+passes. CI also checks the Rust module with
+`tools/rust_coverage.py --lcov --fail-under-lines 85`; see
+[CONTRIBUTING](../CONTRIBUTING.md#run-the-checks).
+
+## Documentation and guide feature tables
+
+`python tools/feature_matrix.py` renders the objects support table in
+`docs/guide/objects.md` and the loaded-workbook table in `docs/guide/model.md`
+from `docs/feature-matrix.toml`; `--check` reports a stale block and
+`tests/test_feature_matrix.py` fails until it is regenerated.
+`tests/test_docs_freshness.py` additionally requires the current version in the
+README, performance and parity pages, a current benchmark section ahead of the
+historical ones, and no stale feature claims.
 
 ## openpyxl compatibility harness
 
@@ -78,7 +99,8 @@ python tools/compare_openpyxl_model.py LEFT.xlsx RIGHT.xlsx
 The harness uses openpyxl 3.1.5 (pinned in the `test` extra). A missing feature is
 reported as `xfail` with an ID from
 `tests/openpyxl_compat/expected_gaps.toml`. That manifest is the source of truth
-for the expected gaps; `test_gap_manifest.py` keeps it in sync with
+for the expected gaps (currently empty: all 93 compatibility tests pass);
+`test_gap_manifest.py` keeps it in sync with
 [`docs/openpyxl-parity.md`](../docs/openpyxl-parity.md), which records the
 current implementation status and the remaining phases.
 
