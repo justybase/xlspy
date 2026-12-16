@@ -8,7 +8,41 @@ description: "xlspy read and write benchmarks with hardware, datasets and reprod
 
 `xlspy` includes a **native extension** (`_rs_core`, Rust/PyO3) that accelerates XLSB read and write, the XLSX read and write paths and workbook-model loading. It is enabled by default. Set `XLSPY_ACCEL=python` to force the pure-Python fallback.
 
-The [performance page](performance.md) and the results below now include fresh WSL2 and Mac measurements for the 0.14.0 release candidate. The older tables remain as historical baselines: Windows results use commit `203721c` (Python 3.14.2), while the earlier [macOS and WSL2 results](#macos-and-wsl2-xlspy-0110) use release 0.11.0. The [historical results](#historical-results-c-extension-2026-10-19-to-2026-10-30) predate the Rust port.
+The newest measurements are from the xlspy 1.3.0 development tree on Windows (2026-12-16). Earlier cross-platform tables remain as historical baselines: the [0.14.0 candidate](#release-candidate-0140-2026-11-05) has WSL2 and Mac measurements, the [Rust baseline](#rust-benchmark-baseline-2026-11-02) and later sections keep older Windows runs, and the [historical C-extension results](#historical-results-c-extension-2026-10-19-to-2026-10-30) predate the Rust port.
+
+## xlspy 1.3.0 main (2026-12-16, Windows)
+
+Windows 11 (build 26300), AMD Ryzen 7 7840HS (16 logical CPUs), Python 3.14.2,
+openpyxl 3.1.5, xlsxwriter 3.3.1, xlspy 1.3.0 source tree. Output went to NTFS;
+times are medians of three runs.
+
+### Large writer comparison (50,000 × 50)
+
+`examples/write_benchmark.py` used the mixed dataset streamed from a generator.
+`--native both` ran xlspy with and without the Rust module:
+
+| Writer | Time, s | Peak RSS, MB | File, MiB |
+| :--- | ---: | ---: | ---: |
+| xlspy XLSB inline, native | **1.13** | 48.1 | 7.32 |
+| xlspy XLSB inline, pure Python | 3.93 | 48.0 | 7.32 |
+| xlspy XLSX inline, native | **1.41** | 57.3 | 6.13 |
+| xlspy XLSX inline, pure Python | 5.23 | 49.8 | 6.13 |
+| xlsxwriter (`constant_memory`) | 10.24 | 29.0 | 11.55 |
+| openpyxl (`write_only`) | 17.39 | 41.8 | 11.71 |
+
+Raw results: [`windows-2026-12-16-write.json`](benchmark-results/windows-2026-12-16-write.json)
+and [`windows-2026-12-16-write.csv`](benchmark-results/windows-2026-12-16-write.csv).
+The end-to-end reader check (`examples/performance_test.py`) reads each writer's
+own file with a warm page cache:
+
+| Reader | Time, s |
+| :--- | ---: |
+| xlspy XLSB, native | **0.15** |
+| xlspy XLSX, native | **0.54** |
+| xlspy XLSB, pure Python | 6.97 |
+| openpyxl XLSX, `read_only` | 11.27 |
+
+Raw log: [`read-windows-2026-12-16.log`](benchmark-results/read-windows-2026-12-16.log).
 
 ## Release candidate 0.14.0 (2026-11-05)
 
@@ -478,7 +512,7 @@ see [openpyxl parity](openpyxl-parity.md).
 | Data validation | yes | yes | yes |
 | Conditional formatting | yes | yes | yes |
 | Tables | yes | yes | yes |
-| Charts | yes (14 types) | yes | yes |
+| Charts | yes (8 created; 15 read) | yes | yes |
 | Images | yes | yes | yes |
 | Comments | yes | yes | yes |
 | Rich text in cells | yes | yes | yes |
@@ -486,16 +520,16 @@ see [openpyxl parity](openpyxl-parity.md).
 | Freeze panes, autofilter, print area | yes | yes | yes |
 | Sheet protection | yes | yes | yes |
 | Sparklines | yes | no | yes |
-| Array formulas | yes (XLSX, `Formula(array_ref=...)`) | yes | yes |
-| Create `.xlsm` / VBA project | no (`ValueError`) | keeps `vba_archive` | yes (`add_vba_project`) |
-| Pivot tables | written; loaded ones preserved | preserved only | no |
+| Array formulas | yes (`Formula(array_ref=...)` and `ArrayFormula`; XLSB without data tables) | yes | yes |
+| Create `.xlsm` / VBA project | yes (`add_vba_project` with a VBA project) | keeps `vba_archive` | yes (`add_vba_project`) |
+| Pivot tables | created; loaded ones editable and removable | preserved only | no |
 | Chartsheets | yes | yes | yes |
 
 ¹ A loaded XLSB saves the edits listed in [Usage](guide/model.md#loaded-xlsx-and-xlsb-workbooks); the few it refuses raise an error at `save()`.
 Some style features are not written to XLSB, so check that page before you rely on a
 particular style in XLSB output.
 
-### Python 3.15 (the figures of the README)
+### Python 3.15 historical run (0.14.0 figures)
 
 The README tables come from this run: commit `08ab0f1`, Python 3.15 (3.15.2 on Windows, 3.15.0 on macOS and WSL2), a fresh virtual environment with the package built in release mode, openpyxl 3.1.5 and xlsxwriter 3.3.1. The write times are `examples/write_benchmark.py --rows 50000 --cols 50 --iterations 3 --native both` (inline strings), the read times the median of three runs of `examples/performance_test.py`, the machines as in the table above.
 

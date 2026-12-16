@@ -56,7 +56,9 @@ def test_format_contract_covers_every_xlsx_module() -> None:
 def test_io_contract_lists_the_public_io_modules() -> None:
     data = tomllib.loads(PROJECT.read_text(encoding="utf-8"))
     contracts = data["tool"]["importlinter"]["contracts"]
-    contract = next(c for c in contracts if c["name"] == "Readers, writers and updaters do not import the workbook model")
+    contract = next(
+        c for c in contracts if c["name"] == "Readers, writers and updaters do not import the workbook model"
+    )
     assert {
         "xlspy.reader",
         "xlspy.writer",

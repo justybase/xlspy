@@ -10,18 +10,20 @@ accelerates XLSB read and write, the XLSX read and write paths, column widths an
 
 ## Headline numbers
 
-50,000 × 50 cells (2.5 million cells), medians of three runs:
+50,000 × 50 cells (2.5 million cells), medians of three runs. The Windows row is
+from the xlspy 1.3.0 development tree on Python 3.14.2 (2026-12-16); the macOS
+row is a historical xlspy 0.14.0 measurement on Python 3.14.10 (2026-11-05):
 
 | Machine | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
 | :--- | ---: | ---: | ---: | ---: |
-| Windows 11, Ryzen 7 7840HS, Python 3.15.2 — write | **0.67 s** | **1.16 s** | 11.71 s | 20.39 s |
-| Windows 11, Ryzen 7 7840HS, Python 3.15.2 — read | **0.22 s** | **0.98 s** | — | 14.35 s |
+| Windows 11, Ryzen 7 7840HS, Python 3.14.2 — write | **1.13 s** | **1.41 s** | 10.24 s | 17.39 s |
+| Windows 11, Ryzen 7 7840HS, Python 3.14.2 — read | **0.15 s** | **0.54 s** | — | 11.27 s |
 | macOS 27.2, Apple M4, Python 3.14.10 — write | **0.44 s** | **0.71 s** | 5.98 s | 9.71 s |
 | macOS 27.2, Apple M4, Python 3.14.10 — read | **0.07 s** | **0.44 s** | — | 6.72 s |
 
-The native module writes XLSB with inline strings 4.2–4.4× faster than the
-pure-Python fallback and reads XLSB 30–56× faster. Cross-platform comparisons are
-indicative, not a controlled hardware benchmark.
+The native module writes XLSB with inline strings about 3.5× faster than the
+pure-Python fallback and reads XLSB about 46× faster (Windows 1.3.0 run).
+Cross-platform comparisons are indicative, not a controlled hardware benchmark.
 
 ## What is fast
 

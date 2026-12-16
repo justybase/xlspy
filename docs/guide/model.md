@@ -203,12 +203,14 @@ the style (name and banding), the filter range and the column names. Only the
 records of what changed are re-encoded, so the rest of the table's part (totals,
 column formulas, formats, filter criteria) and the parts of the tables you did not
 touch keep their bytes. Not saved: a table with another number of columns (the
-range's width must stay) raises `UnsupportedFeatureError`, and so does renaming or
-removing a table in a workbook that holds pivot tables or slicers, which would be
-left pointing at the old table, and removing a table that a formula refers to. A
-binary workbook names a table in a formula by its id, so renaming one is safe. A new
-formula can refer to a table added in the same save, as well as to the tables already there;
-a table or column renamed in the same save is found by its new name.
+range's width must stay) raises `UnsupportedFeatureError`, as does removing a
+table that a formula refers to or that is the source of a pivot table or a table
+slicer cache. Renaming a table is saved and updates the source name in matching
+pivot cache definitions; table slicer caches refer to the table by id, so they
+follow it. A binary workbook names a table in a formula by its id, so renaming
+one is safe. A new formula can refer to a table added in the same save, as well
+as to the tables already there; a table or column renamed in the same save is
+found by its new name.
 
 ⁶ The title, axis titles, legend position, series titles and colours of a
 loaded chart can be changed; the rest of its XML is kept.

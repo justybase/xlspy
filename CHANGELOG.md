@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Loaded chartsheets can be renamed in XLSX and XLSB; the new title is saved
+  in the workbook sheet list.
+- `Workbook.editability_report()` returns `EditabilityIssue` entries for known
+  preserved-only or read-only features (uneditable pivots, external links,
+  embedded OLE objects, ActiveX/form controls, scenarios) with sheet/object
+  context and an alternative. `xlspy validate --strict` prints the report and
+  exits non-zero when it finds an issue.
+- Renaming a loaded XLSB table updates the source name in matching binary
+  pivot cache definitions. Removing a table is allowed when no pivot or table
+  slicer cache refers to it; removing its source table is refused with a
+  specific message.
+
+### Internal
+
+- The performance gate covers writing, reading, model loading/saving, updater
+  replacement, DataFrame export and pivot editing in both formats, with peak
+  memory, native-dispatch, fallback-share and per-runner baseline checks;
+  nightly workflows record Ubuntu and Windows baselines.
+- CI enforces an 85% Rust line coverage floor and 90% diff coverage on changed
+  Python source lines. The guide feature tables are generated from
+  `docs/feature-matrix.toml`, and architecture decisions are recorded in ADRs.
+
 ## [1.3.0] - 2026-12-14
 
 ### Added

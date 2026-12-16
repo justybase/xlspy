@@ -176,6 +176,11 @@ Common `F` constants: `THOUSANDS_SEP`, `TWO_DECIMALS`, `CURRENCY_EUR`,
 `ExcelReader` returns cached values by default (`data_only=True`);
 `load_workbook` follows openpyxl and returns formula text by default
 (`data_only=False`). Pass the flag explicitly when it matters.
+Before editing a loaded workbook, `workbook.editability_report()` lists known
+preserved-only or read-only features (uneditable pivots, external links, OLE
+objects, controls, scenarios) as `EditabilityIssue` entries; the advisory check
+never raises. `xlspy validate --strict` prints the same report and exits
+non-zero when any issue is found.
 
 ## Update or rebuild
 

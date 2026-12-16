@@ -241,6 +241,7 @@ be edited or saved.
 | `ws.insert_rows/cols`, `delete_rows/cols` | structural edits |
 | `ws.add_chart`, `add_image`, `add_table`, `add_data_validation` | objects |
 | `workbook.save(filename)` | XLSX/XLSM/XLSB chosen by extension |
+| `workbook.editability_report()` | advisory list of preserved-only/read-only features (`EditabilityIssue`: `code`, `sheet`, `object`, `message`, `alternative`; `describe()`, `as_dict()`) |
 | `workbook.close()` | release resources |
 
 Cell values use the same types as the writers. Styles are openpyxl-like:

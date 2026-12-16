@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from xlspy import ExcelTable, PivotTable, PivotValue, UnsupportedFeatureError, XlsbWriter, load_workbook
+from xlspy import ExcelTable, PivotTable, PivotValue, Slicer, UnsupportedFeatureError, XlsbWriter, load_workbook
 
 
 def _book(path, *, other_table=True):
@@ -83,6 +83,67 @@ def test_remove_pivot_source_table_is_refused(tmp_path):
     try:
         del workbook["Data"].tables["SalesTable"]
         with pytest.raises(UnsupportedFeatureError, match="source of a pivot"):
+            workbook.save(source)
+    finally:
+        workbook.close()
+    assert source.read_bytes() == before
+
+
+def _slicer_book(path):
+    rows = [["Region", "Quarter", "Sales"], ["North", "Q1", 10], ["South", "Q2", 20]]
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(
+            rows,
+            tables=[ExcelTable("SalesTable", "A1:C3")],
+            slicers=[Slicer(table="SalesTable", column="Region", anchor="E2")],
+        )
+        writer.add_sheet("Other")
+        writer.write_sheet([["name", "value"], ["a", 1]], tables=[ExcelTable("Second", "A1:B2")])
+    return path
+
+
+def test_rename_table_with_slicer_is_allowed(tmp_path):
+    source = _slicer_book(tmp_path / "source.xlsb")
+    out = tmp_path / "renamed.xlsb"
+    workbook = load_workbook(source)
+    try:
+        table = workbook["Data"].tables["SalesTable"]
+        table.displayName = table.name = "Renamed"
+        workbook.save(out)
+    finally:
+        workbook.close()
+    reloaded = load_workbook(out)
+    try:
+        assert [table.displayName for table in reloaded["Data"].tables] == ["Renamed"]
+    finally:
+        reloaded.close()
+
+
+def test_remove_unrelated_table_with_slicer_is_allowed(tmp_path):
+    source = _slicer_book(tmp_path / "source.xlsb")
+    out = tmp_path / "removed.xlsb"
+    workbook = load_workbook(source)
+    try:
+        del workbook["Other"].tables["Second"]
+        workbook.save(out)
+    finally:
+        workbook.close()
+    reloaded = load_workbook(out)
+    try:
+        assert list(reloaded["Other"].tables) == []
+        assert [table.displayName for table in reloaded["Data"].tables] == ["SalesTable"]
+    finally:
+        reloaded.close()
+
+
+def test_remove_table_with_slicer_is_refused(tmp_path):
+    source = _slicer_book(tmp_path / "source.xlsb")
+    before = source.read_bytes()
+    workbook = load_workbook(source)
+    try:
+        del workbook["Data"].tables["SalesTable"]
+        with pytest.raises(UnsupportedFeatureError, match="source of a slicer cache"):
             workbook.save(source)
     finally:
         workbook.close()

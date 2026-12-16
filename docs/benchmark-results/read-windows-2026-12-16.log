@@ -1,0 +1,87 @@
+
+--- Testing (my) XlsbWriter ---
+Generating 50000x50 dataset...
+XlsbWriter finished in: 1.28 seconds
+File size: 8.10 MB
+--------------------------
+
+--- Testing (my) XlsbWriter (pure Python fallback, subprocess) ---
+
+--- Testing (my) XlsbWriter ---
+Generating 50000x50 dataset...
+XlsbWriter finished in: 4.53 seconds
+File size: 8.10 MB
+--------------------------
+RESULT seconds=4.5284 size_mb=8.1018
+XlsbWriter (Python) finished in: 4.53 seconds
+File size: 8.10 MB
+--------------------------
+
+--- Testing (my)  XlsxWriter ---
+Generating 50000x50 dataset...
+XlsxWriter finished in: 1.76 seconds
+File size: 7.11 MB
+--------------------------
+
+--- Testing xlsxwriter ---
+Generating 50000x50 dataset...
+xlsxwriter finished in: 9.58 seconds
+File size: 11.57 MB
+--------------------------
+
+--- Testing openpyxl (write_only=True) ---
+Generating 50000x50 dataset...
+openpyxl finished in: 17.57 seconds
+File size: 11.71 MB
+--------------------------
+
+--- Reading test_xlspy.xlsb with xlspy ---
+xlspy read 50000 rows in: 0.15 seconds
+--------------------------
+
+--- Reading XLSB with xlspy (pure Python fallback, subprocess) ---
+
+--- Reading test_xlspy.xlsb with xlspy ---
+xlspy read 50000 rows in: 6.97 seconds
+--------------------------
+RESULT seconds=6.9708 rows=50000
+xlspy (Python) read 50000 rows in: 6.97 seconds
+--------------------------
+
+--- Reading test_xlspy.xlsx with xlspy ---
+xlspy read 50000 rows in: 0.54 seconds
+--------------------------
+
+--- Reading test_openpyxl.xlsx with openpyxl (read_only=True) ---
+openpyxl read 50000 rows in: 11.27 seconds
+--------------------------
+
+================ SUMMARY ================
+Dataset: 50000 x 50 (2.5M cells); Windows AMD64 (Python 3.14.2); xlspy 1.3.0, openpyxl 3.1.5, xlsxwriter 3.3.1
+
+### Write
+
+| Library | Format | Time | Size |
+|---------|--------|------|------|
+| **xlspy (native)** | XLSB | **1.28 s** | 8.10 MB |
+| xlspy (Python) | XLSB | 4.53 s | 8.10 MB |
+| xlspy | XLSX | 1.76 s | 7.11 MB |
+| openpyxl (write_only) | XLSX | 17.57 s | 11.71 MB |
+| xlsxwriter (constant_memory) | XLSX | 9.58 s | 11.57 MB |
+
+### Read
+
+| Library | Format | Time | Notes |
+|---------|--------|------|-------|
+| **xlspy (native)** | XLSB | **0.15 s** | default, native module |
+| xlspy | XLSX | 0.54 s | native row scanner |
+| xlspy (Python) | XLSB | 6.97 s | pure Python fallback |
+| openpyxl (read_only) | XLSX | 11.27 s | read-only mode |
+=========================================
+Temporary benchmark files removed.
+
+Performance test complete.
+To see detailed memory usage, run this script with memory-profiler:
+mprof run performance_test.py
+Then, to see the plot:
+mprof plot

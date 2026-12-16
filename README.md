@@ -14,17 +14,17 @@ Style the result with charts, tables, formatting, and cell notes — all from Py
 
 **2.5 million cells in under a second, as XLSB.**
 
-Times are medians of three runs. WSL2 and Mac were measured with xlspy 0.14.0
-on Python 3.14 on 2026-11-05. The Windows reference row is from xlspy 0.12.0
-on Python 3.15.2 (2026-11-04), so cross-platform differences are indicative,
-not a controlled hardware comparison.
+Times are medians of three runs. The Windows row was measured with xlspy 1.3.0
+on Python 3.14.2 (2026-12-16). WSL2 and macOS rows are historical xlspy 0.14.0
+measurements on Python 3.14 (2026-11-05), so cross-platform differences are
+indicative, not a controlled hardware comparison.
 
 50,000 × 50 cells:
 
-| Windows 11, AMD Ryzen 7 7840HS, Python 3.15.2 | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
+| Windows 11, AMD Ryzen 7 7840HS, Python 3.14.2 | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
 | :--- | ---: | ---: | ---: | ---: |
-| Write | **0.67 s** | **1.16 s** | 11.71 s | 20.39 s |
-| Read | **0.22 s** | **0.98 s** | — | 14.35 s |
+| Write | **1.13 s** | **1.41 s** | 10.24 s | 17.39 s |
+| Read | **0.15 s** | **0.54 s** | — | 11.27 s |
 
 | WSL2, Ubuntu, AMD Ryzen 7 7840HS, Python 3.14.4 | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
 | :--- | ---: | ---: | ---: | ---: |
@@ -36,12 +36,13 @@ not a controlled hardware comparison.
 | Write | **0.44 s** | **0.71 s** | 5.98 s | 9.71 s |
 | Read | **0.07 s** | **0.44 s** | — | 6.72 s |
 
-The native (Rust) module writes XLSB with inline strings 4.2–4.4× faster than
-xlspy's pure-Python fallback and reads XLSB 30–56× faster. The WSL2 and Mac
-writer comparisons use inline strings for xlspy, `constant_memory` for
-xlsxwriter, and `write_only`/`read_only` for openpyxl. Read timings are medians
-of three end-to-end runs with a warm page cache. Raw results and methodology:
-[benchmarks](https://justybase.github.io/xlspy/benchmarks/#release-candidate-0140-2026-11-05).
+The native (Rust) module writes XLSB with inline strings about 3.5× faster than
+xlspy's pure-Python fallback and reads XLSB about 46× faster (2026-12-16
+Windows run). The writer comparisons use inline strings for xlspy,
+`constant_memory` for xlsxwriter, and `write_only`/`read_only` for openpyxl.
+Read timings are medians of three end-to-end runs with a warm page cache. Raw
+results and methodology:
+[benchmarks](https://justybase.github.io/xlspy/benchmarks/#xlspy-130-main-20261216-windows).
 [See the full comparisons, hardware, and methodology →](https://justybase.github.io/xlspy/benchmarks/)
 
 ## Made for the work behind the workbook

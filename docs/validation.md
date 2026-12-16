@@ -14,6 +14,12 @@ description: "Platform test results, Excel COM conformance and known limitations
   file object untouched, but if the stream itself fails while the finished
   workbook is being copied in, it holds part of the workbook (see
   [Failure handling](guide/writing.md#failure-handling)).
+- **Some Excel features are preserved without being modelled.** For a loaded
+  workbook, `workbook.editability_report()` (and `xlspy validate --strict`)
+  lists known preserved-only or read-only features such as uneditable pivots,
+  external links, embedded OLE objects, ActiveX/form controls and scenarios.
+  The report is advisory; an unsupported edit not listed there is refused with
+  `UnsupportedFeatureError` before anything is written.
 
 ## Local Excel validation
 

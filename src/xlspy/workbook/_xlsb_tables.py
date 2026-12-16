@@ -179,6 +179,15 @@ def _is_referred_to(package: _Package, ident: int) -> bool:
     return False
 
 
+def _slicer_cache_table_ids(data: bytes) -> set[int]:
+    """Table ids a binary table-slicer cache refers to (its BrtBeginTableCache record)."""
+    ids: set[int] = set()
+    for record_id, payload in iter_record_payloads(data):
+        if record_id == 0x81D and len(payload) >= 12:
+            ids.add(struct.unpack_from("<I", payload, 8)[0])
+    return ids
+
+
 def _other_tables(package: _Package, own: set[str | None]) -> list[Any]:
     """The tables of the workbook's other sheets, whose names and ids are taken."""
     others = []
@@ -335,11 +344,17 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
             )
         if key in rename_targets:
             cache_updates[part] = rename_pivot_cache_source(data, rename_targets[key])
-    if removed and any(name.startswith("xl/slicerCaches/") for name in package.names):
-        raise UnsupportedFeatureError(
-            "removing a table cannot be saved into a workbook with slicers yet: "
-            "the slicer cache would keep pointing at the old table"
-        )
+    if removed:
+        removed_ids = {parsed[index].id for index in removed}
+        for part in package.names:
+            if not (part.startswith("xl/slicerCaches/") and part.endswith(".bin")):
+                continue
+            if removed_ids & _slicer_cache_table_ids(package.get(part) or b""):
+                name = next(parsed[index].name for index in removed if parsed[index].id in removed_ids)
+                raise UnsupportedFeatureError(
+                    f"table {name!r} is the source of a slicer cache, so removing it cannot be saved "
+                    "into a loaded XLSB workbook: remove the slicer first"
+                )
 
     for index in edited - removed:
         first_col, _, last_col, _ = parse_cell_range(saved[index].ref)
