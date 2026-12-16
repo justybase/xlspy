@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
 
 from .._xlsb_metadata import read_wide, replace_records, wide_string
+from .._xlsb_pivots import pivot_cache_source_table, rename_pivot_cache_source
 from .._xlsb_table_part import TableEdit, TablePart, TablePartStyle, parse_table_part, patch_table_part, table_catalog
 from .._table_totals import totals_formula
 from ..biff_utils import build_record, iter_record_payloads
@@ -43,9 +44,6 @@ BEGIN_LIST_PARTS = 0x294
 END_LIST_PARTS = 0x296
 _TABLE_TYPE = "application/vnd.ms-excel.table"
 _AFTER_LIST_PARTS = (0x25, 0x82)
-# Parts that refer to a table by name: after a table is renamed or removed they would
-# point at a table that is not there.
-_NAMING_PARTS = ("xl/pivotCache/", "xl/slicerCaches/")
 
 
 def _header_row(sheet: Worksheet, table: Any) -> list:
@@ -313,10 +311,34 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
         raise UnsupportedFeatureError("table changes cannot be saved: the sheet's tables do not match the file")
     parsed = [cast(TablePart, item.parsed) for item in readable]
     renamed = {index for index in edited if saved[index].displayName != parsed[index].name}
-    if (removed or renamed) and any(name.startswith(_NAMING_PARTS) for name in package.names):
+    removed_names = {
+        (parsed[index].name or "").casefold(): parsed[index].name or "" for index in removed if parsed[index].name
+    }
+    rename_targets = {
+        (parsed[index].name or "").casefold(): _as_excel_table(saved[index]).display_name
+        for index in renamed
+        if parsed[index].name
+    }
+    cache_updates: dict[str, bytes] = {}
+    for part in package.names:
+        if not (part.startswith("xl/pivotCache/") and part.endswith(".bin")):
+            continue
+        data = package.get(part) or b""
+        source = pivot_cache_source_table(data)
+        if source is None:
+            continue
+        key = source.casefold()
+        if key in removed_names:
+            raise UnsupportedFeatureError(
+                f"table {removed_names[key]!r} is the source of a pivot table, so removing it cannot be saved "
+                "into a loaded XLSB workbook: remove the pivot first"
+            )
+        if key in rename_targets:
+            cache_updates[part] = rename_pivot_cache_source(data, rename_targets[key])
+    if removed and any(name.startswith("xl/slicerCaches/") for name in package.names):
         raise UnsupportedFeatureError(
-            "removing or renaming a table cannot be saved into a workbook with pivot tables or slicers yet: "
-            "they would keep pointing at the old table"
+            "removing a table cannot be saved into a workbook with slicers yet: "
+            "the slicer cache would keep pointing at the old table"
         )
 
     for index in edited - removed:
@@ -361,7 +383,7 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
         for _, excel in final[len(kept) :]
     ]
 
-    for part, body in patched.items():
+    for part, body in {**cache_updates, **patched}.items():
         package.set(part, body)
     rids = [item.rid for item in listed]
     for index in sorted(removed):

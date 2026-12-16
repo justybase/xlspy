@@ -26,7 +26,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any
 
-from ._xlsb_metadata import read_wide, records, wide_string
+from ._xlsb_metadata import read_wide, records, replace_records, wide_string
 from .biff_utils import build_record
 from .excel_dates import datetime_to_serial
 from .pivots import _BLANK, PivotRender, _is_number, _sort_key, _Stats
@@ -512,6 +512,23 @@ def decode_pivot_cache(
             else:
                 shared[current_field].append(None)
     return names, source_name, source_sheet, source_ref, {i: tuple(v) for i, v in shared.items()}
+
+
+def pivot_cache_source_table(data: bytes) -> str | None:
+    """The source table name of a binary cache definition, or None for another source."""
+    try:
+        _names, source_name, source_sheet, source_ref, _shared = decode_pivot_cache(data)
+    except (struct.error, IndexError, KeyError, TypeError, ValueError):
+        return None
+    if source_name is None or source_sheet is not None or source_ref is not None:
+        return None
+    return source_name
+
+
+def rename_pivot_cache_source(data: bytes, new_name: str) -> bytes:
+    """Return a cache definition part with its source table renamed, keeping other records."""
+    replacement = build_record(_SOURCE_RANGE, b"\x01\x00\x00" + wide_string(new_name))
+    return replace_records(data, {_SOURCE_RANGE}, replacement)
 
 
 def decode_pivot_table(data: bytes) -> dict[str, Any]:
