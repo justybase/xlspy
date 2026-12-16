@@ -143,23 +143,25 @@ edit that a loaded XLSB cannot save raises `UnsupportedFeatureError` (a
 `NotImplementedError`) naming it when you call `save()`; nothing is dropped
 silently.
 
+<!-- BEGIN:feature-matrix loaded -->
 | Feature | XLSX read | XLSX save | XLSB read | XLSB save |
 |---|---|---|---|---|
 | Values, formulas, comments, inserted and deleted rows | yes | yes | yes | yes |
-| Cell styles (font, fill, border, alignment, protection, number format) | yes | yes | yes | yes ¹ |
+| Cell styles (font, fill, border, alignment, protection, number format) | yes | yes | yes | yes 1 |
 | Merged cells, hyperlinks | yes | yes | yes | yes |
 | Data validation, defined names | yes | yes | yes | yes |
 | Column widths, row heights, hidden rows and columns, outline | yes | yes | yes | yes |
-| Freeze panes, sheet view (grid lines, zoom), tab colour | yes | yes | yes | yes ² |
-| Sheet protection | yes | yes | yes | yes ³ |
+| Freeze panes, sheet view (grid lines, zoom), tab colour | yes | yes | yes | yes 2 |
+| Sheet protection | yes | yes | yes | yes 3 |
 | Print setup (area, titles, page setup, margins, header/footer, breaks) | yes | yes | yes | yes |
-| Conditional formatting | yes | yes | yes ⁴ | yes ⁴ |
-| Tables | yes | yes | yes | yes ⁵ |
-| Charts, images | yes | add, edit ⁶ | yes | add, remove |
-| Pivot tables | yes | edit, remove ⁸ | yes (read-only) | preserved, edits refused ⁸ |
-| Auto filter range | yes | yes | yes | yes ⁷ |
+| Conditional formatting | yes | yes 4 | yes 4 | yes 4 |
+| Tables | yes | yes | yes | yes 5 |
+| Charts, images | yes | add, edit 6 | yes | add, remove |
+| Pivot tables | yes | edit, remove 8 | yes (read-only) | preserved, edits refused 8 |
+| Auto filter range | yes | yes | yes | yes 7 |
 | Document properties | yes | yes | yes | yes |
 | Add, remove, rename and reorder sheets | yes | yes | yes | yes |
+<!-- END:feature-matrix loaded -->
 
 Loaded chartsheets can also be renamed; the workbook's sheet entry is updated on
 save.

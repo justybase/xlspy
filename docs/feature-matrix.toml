@@ -1,0 +1,258 @@
+# Single source for the feature support tables in the guide.
+# Edit this file, then run: python tools/feature_matrix.py
+version = 1
+
+[[objects]]
+feature = "Formulas (`Formula`), cached values, legacy array formulas"
+xlsx = "Yes"
+xlsb = "Yes (supported BIFF12 grammar below)"
+
+[[objects]]
+feature = "Data validation (all seven types, prompts, errors)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Hyperlinks (external, internal, tooltip, styled)"
+xlsx = "Yes"
+xlsb = "Yes ([Hyperlinks](#hyperlinks))"
+
+[[objects]]
+feature = "Images (PNG, JPEG, GIF, BMP; files or in-memory bytes)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Print settings, print area, titles, breaks, headers"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Row and column groups (`row_groups`, `column_groups`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Classic cell notes (`Comment`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Microsoft 365 threaded comments (`ThreadedComment`)"
+xlsx = "Yes (read/write)"
+xlsb = "Yes (read/write; edit via `XlsbUpdater` or a loaded workbook too)"
+
+[[objects]]
+feature = "User-defined names, sheet/workbook protection"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Ignored error checks (`IgnoredError`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Formula text reading (`data_only=False`)"
+xlsx = "Yes"
+xlsb = "Yes (supported BIFF12 tokens below)"
+
+[[objects]]
+feature = "Sparse template edits (`update_cells`)"
+xlsx = "Yes (XLSX/XLSM updater)"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Column, bar, line, pie charts (original options)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Horizontal bar, scatter, area, doughnut, stacked, axes, legend, labels, markers, colours"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Document properties (`set_properties`, custom properties)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Rich text cells (`CellRichText`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Top/bottom, average, text, duplicate, date and blank rules"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Conditional format styles (`DifferentialStyle`)"
+xlsx = "Yes"
+xlsb = "Yes, except gradient fills, diagonal borders, vertical alignment and rare font options (`TypeError`)"
+
+[[objects]]
+feature = "Sheet zoom (`zoom`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Streaming: one-pass input, spooled rows"
+xlsx = "Yes"
+xlsb = "Yes (rows written as produced)"
+
+[[objects]]
+feature = "Inline strings (`use_shared_strings=False`)"
+xlsx = "Yes"
+xlsb = "Yes (native row encoder; Python fallback)"
+
+[[objects]]
+feature = "Chart caches from streamed rows"
+xlsx = "n/a (no caches)"
+xlsb = "Yes (only chart cells are kept)"
+
+[[objects]]
+feature = "Chart formatting (`gap_width`, `hole_size`, `fill`, `border`, `plot_fill`, `font_size`, `font_color`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Shapes and text boxes (`Shape`, `link_cell` KPI cards)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Sparklines (`SparklineGroup`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Table slicers (`Slicer`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Headings, zero values, right-to-left (`show_row_col_headers`, `show_zero_values`, `right_to_left`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[objects]]
+feature = "Pivot tables (`PivotTable`, compact layout)"
+xlsx = "Yes"
+xlsb = "Yes (booleans, NaN, mixed fields and datetimes with a time of day supported)"
+
+[[objects]]
+feature = "Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`)"
+xlsx = "Yes (value fields, name, style; remove)"
+xlsb = "Yes (the same, including adding/removing value fields on compact layouts; remove)"
+
+[[objects]]
+feature = "Pivot slicers, timelines (`PivotSlicer`, `Timeline`)"
+xlsx = "Yes"
+xlsb = "Yes"
+
+[[loaded]]
+feature = "Values, formulas, comments, inserted and deleted rows"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"
+
+[[loaded]]
+feature = "Cell styles (font, fill, border, alignment, protection, number format)"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes 1"
+
+[[loaded]]
+feature = "Merged cells, hyperlinks"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"
+
+[[loaded]]
+feature = "Data validation, defined names"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"
+
+[[loaded]]
+feature = "Column widths, row heights, hidden rows and columns, outline"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"
+
+[[loaded]]
+feature = "Freeze panes, sheet view (grid lines, zoom), tab colour"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes 2"
+
+[[loaded]]
+feature = "Sheet protection"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes 3"
+
+[[loaded]]
+feature = "Print setup (area, titles, page setup, margins, header/footer, breaks)"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"
+
+[[loaded]]
+feature = "Conditional formatting"
+xlsx_read = "yes"
+xlsx_save = "yes 4"
+xlsb_read = "yes 4"
+xlsb_save = "yes 4"
+
+[[loaded]]
+feature = "Tables"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes 5"
+
+[[loaded]]
+feature = "Charts, images"
+xlsx_read = "yes"
+xlsx_save = "add, edit 6"
+xlsb_read = "yes"
+xlsb_save = "add, remove"
+
+[[loaded]]
+feature = "Pivot tables"
+xlsx_read = "yes"
+xlsx_save = "edit, remove 8"
+xlsb_read = "yes (read-only)"
+xlsb_save = "preserved, edits refused 8"
+
+[[loaded]]
+feature = "Auto filter range"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes 7"
+
+[[loaded]]
+feature = "Document properties"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"
+
+[[loaded]]
+feature = "Add, remove, rename and reorder sheets"
+xlsx_read = "yes"
+xlsx_save = "yes"
+xlsb_read = "yes"
+xlsb_save = "yes"

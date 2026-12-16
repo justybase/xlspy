@@ -461,6 +461,7 @@ report.
 
 ### Feature support
 
+<!-- BEGIN:feature-matrix objects -->
 | Feature | XLSX | XLSB |
 |---|---|---|
 | Formulas (`Formula`), cached values, legacy array formulas | Yes | Yes (supported BIFF12 grammar below) |
@@ -493,6 +494,7 @@ report.
 | Pivot tables (`PivotTable`, compact layout) | Yes | Yes (booleans, NaN, mixed fields and datetimes with a time of day supported) |
 | Editing a loaded pivot (`ws.pivots`, `LoadedPivotTable`) | Yes (value fields, name, style; remove) | Yes (the same, including adding/removing value fields on compact layouts; remove) |
 | Pivot slicers, timelines (`PivotSlicer`, `Timeline`) | Yes | Yes |
+<!-- END:feature-matrix objects -->
 
 ## Pivot tables (XLSX and XLSB)
 
