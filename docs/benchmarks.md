@@ -589,11 +589,19 @@ The read numbers come from `examples/performance_test.py`. It runs the write and
 python examples/performance_test.py --rows 50000 --cols 50
 ```
 
-### Read modes and model benchmark
+### Read modes, edits and model benchmark
 
-`benchmarks/bench_io.py` runs each case in a fresh process and writes JSON.
-`--compare` checks a run against a saved one and exits non-zero when a case is
-slower than `--max-slowdown` times its baseline:
+`benchmarks/bench_io.py` runs each case in a fresh process and writes JSON,
+including peak resident memory and output size. `--compare` checks a run
+against a saved one and exits non-zero when a case is slower than
+`--max-slowdown` times its baseline. The case list includes streaming
+XLSX/XLSB writes (shared, inline, autofit), plain and model reads, saves of
+loaded styled workbooks, updater replacement, DataFrame export, pivot write and
+edit, fallback rates and CLI extract/convert. `benchmarks/bench_gate.py` runs a
+representative case set on both backends, verifies that the required native
+entry points are loaded, checks absolute time/memory ceilings and supports
+per-runner baselines (`--write-baseline`/`--baseline`); see
+[Performance](performance.md#measure-your-own-workload).
 
 ```bash
 py -3.14 benchmarks/bench_io.py --out results.json

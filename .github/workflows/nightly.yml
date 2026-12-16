@@ -62,6 +62,50 @@ jobs:
           python -m pytest tests/test_edit_sequences_fuzz.py tests/test_native_fuzz.py \
             tests/test_sheet_structural_fuzz.py tests/test_updater_differential.py -q
 
+  benchmarks:
+    name: Benchmark trend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/xlspy_core
+
+      - name: Install package with test deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[test]"
+
+      - name: Run the full performance gate and record a per-runner baseline
+        env:
+          XLSPY_BENCH_RUNNER: ${{ matrix.os }}
+        run: |
+          python benchmarks/bench_gate.py --rows 100000 --cols 5 --repeat 3 --write-baseline build/bench-${{ matrix.os }}.json
+
+      - name: Upload the benchmark baseline and timings
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: benchmark-${{ matrix.os }}
+          path: build/bench-${{ matrix.os }}.json
+
   latest-deps:
     name: Latest openpyxl/pandas/polars (non-blocking)
     runs-on: ubuntu-latest

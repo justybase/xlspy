@@ -73,6 +73,24 @@ python benchmarks/bench_io.py --out before.json
 python benchmarks/bench_io.py --compare before.json --max-slowdown 1.03
 ```
 
+The release gate runs the same benchmark cases in both backends and checks
+native dispatch, time, memory and fallback rates:
+
+```bash
+python benchmarks/bench_gate.py --rows 100000 --cols 5 --repeat 3
+# Record a baseline on a representative runner, then compare later runs:
+python benchmarks/bench_gate.py --write-baseline build/bench-baseline.json
+python benchmarks/bench_gate.py --baseline build/bench-baseline.json
+```
+
+The default gate covers streaming XLSX/XLSB writes (shared, inline and
+autofit), `ExcelReader` reads, model loads, save of loaded styled workbooks,
+updater replacement, DataFrame export and pivot editing. Memory is measured as
+the peak resident-set delta of each child process. `XLSPY_BENCH_RUNNER` names
+the baseline class (default `<OS>-<arch>`); the shape (rows, columns, repeats)
+is recorded with the baseline and must match. The nightly workflow records
+per-runner baselines on Ubuntu and Windows.
+
 The full methodology, hardware and raw results are in
 [Benchmarks](benchmarks.md). To disable the native module:
 

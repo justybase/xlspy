@@ -510,7 +510,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[test]"
 
-      # The gate compares the native and pure-Python backends in the same run,
-      # so the budget is relative to the runner rather than to one machine.
-      - name: Run the streaming write/read performance gate
+      # The gate compares the native and pure-Python backends in the same run
+      # across writing, reading, loading, saving, updater replacement, DataFrame
+      # export and pivot editing, with time, memory and native-dispatch checks.
+      - name: Run the write/read/edit performance gate
         run: python benchmarks/bench_gate.py --rows 100000 --cols 5 --repeat 3

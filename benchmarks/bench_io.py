@@ -35,6 +35,10 @@ sys.path.insert(0, os.path.join(ROOT, "src"))
 CASES = [
     "write_xlsx",
     "write_xlsb",
+    "write_xlsx_inline",
+    "write_xlsb_inline",
+    "write_xlsx_autofit",
+    "write_xlsb_autofit",
     "read_xlsx",
     "read_xlsb",
     "load_xlsx",
@@ -46,6 +50,14 @@ CASES = [
     "write_model_xlsx",
     "write_model_xlsb",
     "write_formula_hyperlink_xlsx",
+    "update_xlsx",
+    "update_xlsb",
+    "dataframe_xlsx",
+    "dataframe_xlsb",
+    "pivot_edit_xlsx",
+    "pivot_write_xlsx",
+    "cli_extract_xlsx",
+    "cli_convert_xlsx",
     "read_xlsx_entities",
     "load_xlsx_entities",
     "xlsx_fallback_rate",
@@ -53,6 +65,7 @@ CASES = [
     "xlsx_entities_fallback_rate",
     "xlsx_entities_fallback_rate_model",
 ]
+_DEFAULT = object()
 
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
 SHEET_PART = "xl/worksheets/sheet1.xml"
@@ -142,6 +155,24 @@ def write_entity_xlsx(path, count, cols):
     os.remove(template)
 
 
+def peak_rss_mb():
+    """Peak resident set of this process in MiB, including native allocations."""
+    import psutil
+
+    info = psutil.Process().memory_info()
+    peak = getattr(info, "peak_wset", None)
+    if peak is not None:
+        return peak / (1024 * 1024)
+    try:
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux reports KiB; macOS reports bytes.
+        return usage / (1024 * 1024) if sys.platform == "darwin" else usage / 1024
+    except (ImportError, ValueError, OSError):
+        return info.rss / (1024 * 1024)
+
+
 def rss_mb():
     import psutil
 
@@ -158,24 +189,84 @@ def accel_info():
     }
 
 
-def _write_rows(path, kind, data, level=None):
+def _write_rows(path, kind, data, level=None, *, inline=False, autofit=_DEFAULT):
     from xlspy import XlsbWriter, XlsxWriter
 
+    kwargs: dict = {}
+    if kind == "xlsx" and level is not None:
+        kwargs["compression_level"] = level
+    if inline:
+        kwargs["use_shared_strings"] = False
+    sheet_kwargs = {} if autofit is _DEFAULT else {"autofit_rows": autofit}
     start = time.perf_counter()
-    if kind == "xlsx":
-        kwargs = {} if level is None else {"compression_level": level}
-        with XlsxWriter(path, **kwargs) as writer:
-            writer.add_sheet("S")
-            writer.write_sheet(data)
-    else:
-        with XlsbWriter(path) as writer:
-            writer.add_sheet("S")
-            writer.write_sheet(data)
+    with (XlsxWriter if kind == "xlsx" else XlsbWriter)(path, **kwargs) as writer:
+        writer.add_sheet("S")
+        writer.write_sheet(data, **sheet_kwargs)
     return time.perf_counter() - start
 
 
 def _write(path, kind, count, cols, level=None):
     return _write_rows(path, kind, rows(count, cols), level)
+
+
+def _update(path, kind, count, cols):
+    """Replace the sheet data through the updater (open + replace + atomic save)."""
+    from xlspy import XlsbUpdater, XlsxUpdater
+
+    template = path[:-5] + "-template" + path[-5:]
+    _write(template, kind, count, cols)
+    start = time.perf_counter()
+    updater_type = XlsxUpdater if kind == "xlsx" else XlsbUpdater
+    with updater_type(template) as updater:
+        updater.replace_sheet_data("S", rows(count, cols))
+        updater.save()
+    return time.perf_counter() - start
+
+
+def _dataframe_write(path, kind, count, cols):
+    import pandas as pd
+
+    from xlspy import to_xlsb, to_xlsx
+
+    data = list(rows(count, cols))
+    frame = pd.DataFrame(data[1:], columns=data[0])
+    start = time.perf_counter()
+    (to_xlsx if kind == "xlsx" else to_xlsb)(frame, path)
+    return time.perf_counter() - start
+
+
+def _pivot_rows(count):
+    regions = ("North", "South", "East", "West")
+    products = ("Coffee", "Tea", "Cocoa")
+    quarters = ("Q1", "Q2", "Q3", "Q4")
+    yield ["Region", "Product", "Quarter", "Sales", "Units"]
+    for index in range(1, count):
+        yield [
+            regions[index % len(regions)],
+            products[index % len(products)],
+            quarters[index % len(quarters)],
+            float(10 + index % 97),
+            1 + index % 9,
+        ]
+
+
+def _pivot_template(path, count, *, kind="xlsx"):
+    from xlspy import ExcelTable, PivotTable, PivotValue, XlsbWriter, XlsxWriter
+
+    table = ExcelTable("SalesTable", f"A1:E{count}")
+    pivot = PivotTable(
+        source=table,
+        rows="Region",
+        columns="Quarter",
+        values=[PivotValue("Sales", "sum", number_format="#,##0")],
+        location="A3",
+        sheet="Summary",
+    )
+    with (XlsxWriter if kind == "xlsx" else XlsbWriter)(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_sheet(_pivot_rows(count), tables=[table], pivots=[pivot])
+        writer.add_sheet("Summary")
+        writer.write_sheet([])
 
 
 def _model_write(path, count, cols):
@@ -250,7 +341,6 @@ def _timed_read(path, reader_kind):
         from xlspy import load_workbook
 
         opened = load_workbook
-    before = rss_mb()
     start = time.perf_counter()
     total = 0
     if reader_kind == "reader":
@@ -265,13 +355,88 @@ def _timed_read(path, reader_kind):
         finally:
             workbook.close()
     seconds = time.perf_counter() - start
-    return {"seconds": seconds, "cells": total, "before_rss_mb": before}
+    return {"seconds": seconds, "cells": total}
+
+
+def _run_extended_case(case, path, count, cols):
+    """Write/update/DataFrame/pivot/CLI cases; None when ``case`` is an older case."""
+    result = {}
+    if case in ("write_xlsx_inline", "write_xlsb_inline"):
+        kind = "xlsx" if "_xlsx_" in case else "xlsb"
+        result["seconds"] = _write_rows(path, kind, rows(count, cols), inline=True)
+        result["size_mb"] = os.path.getsize(path) / 1048576
+    elif case in ("write_xlsx_autofit", "write_xlsb_autofit"):
+        kind = "xlsx" if "_xlsx_" in case else "xlsb"
+        result["seconds"] = _write_rows(path, kind, rows(count, cols), autofit=None)
+        result["size_mb"] = os.path.getsize(path) / 1048576
+    elif case in ("update_xlsx", "update_xlsb"):
+        kind = "xlsx" if "_xlsx" in case else "xlsb"
+        seconds = _update(path, kind, count, cols)
+        result["seconds"] = seconds
+        result["size_mb"] = os.path.getsize(path[:-5] + "-template" + path[-5:]) / 1048576
+    elif case in ("dataframe_xlsx", "dataframe_xlsb"):
+        kind = "xlsx" if "_xlsx" in case else "xlsb"
+        result["seconds"] = _dataframe_write(path, kind, count, cols)
+        result["size_mb"] = os.path.getsize(path) / 1048576
+    elif case == "pivot_edit_xlsx":
+        from xlspy import load_workbook
+
+        template = path[:-5] + "-template" + path[-5:]
+        _pivot_template(template, count)
+        workbook = load_workbook(template)
+        try:
+            pivot = workbook["Summary"].pivots[0]
+            start = time.perf_counter()
+            pivot.data_fields[0].function = "average"
+            pivot.data_fields[0].name = "Average Sales"
+            workbook.save(path)
+            result["seconds"] = time.perf_counter() - start
+            result["size_mb"] = os.path.getsize(path) / 1048576
+        finally:
+            workbook.close()
+    elif case == "pivot_write_xlsx":
+        start = time.perf_counter()
+        _pivot_template(path, count)
+        result["seconds"] = time.perf_counter() - start
+        result["size_mb"] = os.path.getsize(path) / 1048576
+    elif case in ("cli_extract_xlsx", "cli_convert_xlsx"):
+        template = path[:-5] + "-template.xlsx"
+        _write(template, "xlsx", count, cols)
+        if case == "cli_extract_xlsx":
+            output = path[:-5] + "-out.jsonl"
+            command = [
+                sys.executable,
+                "-m",
+                "xlspy",
+                "extract",
+                template,
+                "--sheet",
+                "S",
+                "--format",
+                "jsonl",
+                "-o",
+                output,
+            ]
+            result_path = output
+        else:
+            result_path = path[:-5] + "-out.xlsb"
+            command = [sys.executable, "-m", "xlspy", "convert", template, result_path]
+        start = time.perf_counter()
+        subprocess.run(command, check=True, capture_output=True, env=dict(os.environ))
+        result["seconds"] = time.perf_counter() - start
+        result["size_mb"] = os.path.getsize(result_path) / 1048576
+    else:
+        return None
+    return result
 
 
 def run_case(case, path, count, cols):
     """Executed in the child process; returns a dict of metrics."""
-    before = rss_mb()
-    result = {}
+    case_baseline = peak_rss_mb()
+    result = _run_extended_case(case, path, count, cols)
+    if result is not None:
+        result["peak_rss_delta_mb"] = max(peak_rss_mb() - case_baseline, 0.0)
+        return result
     if case in ("write_xlsx", "write_xlsb"):
         result["seconds"] = _write(path, case[6:], count, cols)
         result["size_mb"] = os.path.getsize(path) / 1048576
@@ -283,20 +448,15 @@ def run_case(case, path, count, cols):
         result["size_mb"] = os.path.getsize(path) / 1048576
     elif case in ("read_xlsx", "read_xlsb"):
         _write(path, case[5:], count, cols)
-        timed = _timed_read(path, "reader")
-        before = timed.pop("before_rss_mb")
-        result.update(timed)
+        result.update(_timed_read(path, "reader"))
     elif case == "read_xlsx_entities":
         write_entity_xlsx(path, count, cols)
-        timed = _timed_read(path, "reader")
-        before = timed.pop("before_rss_mb")
-        result.update(timed)
+        result.update(_timed_read(path, "reader"))
     elif case == "load_xlsx_entities":
         # Load only, as load_xlsx does, so the two cases are comparable.
         from xlspy import load_workbook
 
         write_entity_xlsx(path, count, cols)
-        before = rss_mb()
         start = time.perf_counter()
         workbook = load_workbook(path)
         result["seconds"] = time.perf_counter() - start
@@ -312,10 +472,11 @@ def run_case(case, path, count, cols):
         for row in range(2, count + 1, 50):
             sheet.cell(row=row, column=2).font = italic
             sheet.cell(row=row, column=2).value = -row
-        before = rss_mb()
         start = time.perf_counter()
-        workbook.save(path[:-5] + "-out" + path[-5:])
+        output = path[:-5] + "-out" + path[-5:]
+        workbook.save(output)
         result["seconds"] = time.perf_counter() - start
+        result["size_mb"] = os.path.getsize(output) / 1048576
         workbook.close()
     elif case in ("load_xlsx", "load_xlsb", "load_xlsx_styled", "load_xlsb_styled"):
         from xlspy import load_workbook
@@ -324,7 +485,6 @@ def run_case(case, path, count, cols):
             _styled(path, count, cols)
         else:
             _write(path, case[5:], count, cols)
-        before = rss_mb()
         start = time.perf_counter()
         workbook = load_workbook(path)
         result["seconds"] = time.perf_counter() - start
@@ -346,7 +506,7 @@ def run_case(case, path, count, cols):
         result["size_mb"] = os.path.getsize(path) / 1048576
     else:
         raise SystemExit(f"unknown case {case}")
-    result["peak_rss_delta_mb"] = max(rss_mb() - before, 0.0)
+    result["peak_rss_delta_mb"] = max(peak_rss_mb() - case_baseline, 0.0)
     return result
 
 
@@ -366,7 +526,10 @@ def parent(args):
     cases = list(CASES) + [f"zlib{level}" for level in (1, 3, 6, 9)]
     if args.only:
         wanted = [part.strip() for part in args.only.split(",") if part.strip()]
-        cases = [case for case in cases if any(part in case for part in wanted)]
+        if args.exact:
+            cases = [case for case in cases if case in wanted]
+        else:
+            cases = [case for case in cases if any(part in case for part in wanted)]
     with tempfile.TemporaryDirectory(prefix="xlspy-bench-") as directory:
         for case in cases:
             runs = []
@@ -443,6 +606,7 @@ def main():
     parser.add_argument("--cols", type=int, default=20)
     parser.add_argument("--repeat", type=int, default=7)
     parser.add_argument("--only", help="comma-separated substrings; run only matching cases")
+    parser.add_argument("--exact", action="store_true", help="match --only names exactly instead of by substring")
     parser.add_argument("--out")
     parser.add_argument("--compare")
     parser.add_argument("--max-slowdown", type=float, default=1.5)
