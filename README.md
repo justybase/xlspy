@@ -23,7 +23,7 @@ indicative, not a controlled hardware comparison.
 
 | Windows 11, AMD Ryzen 7 7840HS, Python 3.14.2 | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
 | :--- | ---: | ---: | ---: | ---: |
-| Write | **1.13 s** | **1.41 s** | 10.24 s | 17.39 s |
+| Write | **0.97 s** | **1.39 s** | 10.30 s | 17.34 s |
 | Read | **0.15 s** | **0.54 s** | — | 11.27 s |
 
 | WSL2, Ubuntu, AMD Ryzen 7 7840HS, Python 3.14.4 | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
@@ -36,7 +36,7 @@ indicative, not a controlled hardware comparison.
 | Write | **0.44 s** | **0.71 s** | 5.98 s | 9.71 s |
 | Read | **0.07 s** | **0.44 s** | — | 6.72 s |
 
-The native (Rust) module writes XLSB with inline strings about 3.5× faster than
+The native (Rust) module writes XLSB with inline strings about 4× faster than
 xlspy's pure-Python fallback and reads XLSB about 46× faster (2026-12-16
 Windows run). The writer comparisons use inline strings for xlspy,
 `constant_memory` for xlsxwriter, and `write_only`/`read_only` for openpyxl.

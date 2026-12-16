@@ -16,12 +16,12 @@ row is a historical xlspy 0.14.0 measurement on Python 3.14.10 (2026-11-05):
 
 | Machine | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
 | :--- | ---: | ---: | ---: | ---: |
-| Windows 11, Ryzen 7 7840HS, Python 3.14.2 — write | **1.13 s** | **1.41 s** | 10.24 s | 17.39 s |
+| Windows 11, Ryzen 7 7840HS, Python 3.14.2 — write | **0.97 s** | **1.39 s** | 10.30 s | 17.34 s |
 | Windows 11, Ryzen 7 7840HS, Python 3.14.2 — read | **0.15 s** | **0.54 s** | — | 11.27 s |
 | macOS 27.2, Apple M4, Python 3.14.10 — write | **0.44 s** | **0.71 s** | 5.98 s | 9.71 s |
 | macOS 27.2, Apple M4, Python 3.14.10 — read | **0.07 s** | **0.44 s** | — | 6.72 s |
 
-The native module writes XLSB with inline strings about 3.5× faster than the
+The native module writes XLSB with inline strings about 4× faster than the
 pure-Python fallback and reads XLSB about 46× faster (Windows 1.3.0 run).
 Cross-platform comparisons are indicative, not a controlled hardware benchmark.
 

@@ -23,12 +23,12 @@ times are medians of three runs.
 
 | Writer | Time, s | Peak RSS, MB | File, MiB |
 | :--- | ---: | ---: | ---: |
-| xlspy XLSB inline, native | **1.13** | 48.1 | 7.32 |
-| xlspy XLSB inline, pure Python | 3.93 | 48.0 | 7.32 |
-| xlspy XLSX inline, native | **1.41** | 57.3 | 6.13 |
-| xlspy XLSX inline, pure Python | 5.23 | 49.8 | 6.13 |
-| xlsxwriter (`constant_memory`) | 10.24 | 29.0 | 11.55 |
-| openpyxl (`write_only`) | 17.39 | 41.8 | 11.71 |
+| xlspy XLSB inline, native | **0.97** | 48.5 | 7.32 |
+| xlspy XLSB inline, pure Python | 3.86 | 48.8 | 7.32 |
+| xlspy XLSX inline, native | **1.39** | 57.3 | 6.13 |
+| xlspy XLSX inline, pure Python | 5.04 | 49.1 | 6.13 |
+| xlsxwriter (`constant_memory`) | 10.30 | 28.7 | 11.55 |
+| openpyxl (`write_only`) | 17.34 | 41.6 | 11.71 |
 
 Raw results: [`windows-2026-12-16-write.json`](benchmark-results/windows-2026-12-16-write.json)
 and [`windows-2026-12-16-write.csv`](benchmark-results/windows-2026-12-16-write.csv).
