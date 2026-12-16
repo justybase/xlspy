@@ -72,6 +72,12 @@ def test_chartsheet_chart_title_can_be_edited(tmp_path):
     assert _summary(out)[1] == [("ChartOnly", ["Changed"])]
 
 
+def test_loaded_chartsheet_can_be_renamed(tmp_path):
+    out = _save(tmp_path, lambda wb: setattr(wb.chartsheets[0], "title", "Renamed"))
+    names, charts = _summary(out)
+    assert names == ["Arkusz1"] and charts == [("Renamed", ["CS title"])]
+
+
 def test_chartsheet_title_clash_is_refused():
     workbook = load_workbook(FIXTURE)
     try:

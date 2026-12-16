@@ -60,6 +60,29 @@ def test_chartsheet_added_to_a_loaded_workbook(tmp_path):
         reloaded.close()
 
 
+def test_loaded_chartsheet_can_be_renamed(tmp_path):
+    path = tmp_path / "charts.xlsx"
+    workbook = Workbook()
+    _data(workbook)
+    workbook.create_chartsheet("Overview").add_chart(_chart())
+    workbook.save(path)
+    workbook.close()
+
+    loaded = load_workbook(path)
+    try:
+        loaded.chartsheets[0].title = "Renamed"
+        loaded.save(path)
+    finally:
+        loaded.close()
+    reloaded = load_workbook(path)
+    try:
+        assert [sheet.title for sheet in reloaded.chartsheets] == ["Renamed"]
+        assert reloaded.chartsheets[0].charts[0].title == "Values"
+        assert reloaded["Data"]["B2"].value == 1
+    finally:
+        reloaded.close()
+
+
 def test_chartsheet_checks(tmp_path):
     workbook = Workbook()
     _data(workbook)

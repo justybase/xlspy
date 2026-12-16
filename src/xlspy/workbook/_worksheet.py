@@ -1201,6 +1201,7 @@ class Chartsheet:
     def __init__(self, workbook: Workbook, title: str, index: int | None = None) -> None:
         self._workbook = workbook
         self._title = title  # the caller checks the name
+        self._original_title = title
         self.sheet_state = "visible"
         self._index = index
         self._charts: list[Chart] = []
@@ -1212,15 +1213,13 @@ class Chartsheet:
 
     @property
     def title(self) -> str:
-        """The sheet name. A loaded chartsheet cannot be renamed."""
+        """The sheet name. A loaded chartsheet is renamed on save."""
         return self._title
 
     @title.setter
     def title(self, value: str) -> None:
         if value == self._title:
             return
-        if self._part is not None:
-            raise UnsupportedFeatureError("renaming a loaded chartsheet is not supported")
         self._workbook._check_title(value, self)
         self._title = value
 

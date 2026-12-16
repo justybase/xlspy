@@ -1398,11 +1398,13 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
         patch_workbook_metadata(updater, workbook)
         workbook._loaded_workbook_meta = _workbook_meta_signature(workbook)
 
+    renamed_chartsheets = _rename_loaded_chartsheets(workbook, updater)
     sheet_order = _sheet_order(updater)
     original_states = _sheet_states(updater)
     original_active = _active_tab(updater)
     original_loaded_order = [name for name in sheet_order if name in workbook._loaded_worksheet_names]
     renamed = {sheet._original_title: sheet.title for sheet in workbook._sheets}
+    renamed.update(renamed_chartsheets)
     current_titles = {sheet.title for sheet in workbook._sheets}
     keep = current_titles | {sheet._original_title for sheet in workbook._sheets}
     removed_any = _remove_loaded_sheets(workbook, updater, handle, keep)
@@ -1416,6 +1418,7 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
         sheet.sheet_state != original_states.get(sheet._original_title, "visible") for sheet in workbook._sheets
     )
     renamed_any = any(sheet.title != sheet._original_title for sheet in workbook._sheets)
+    renamed_any = renamed_any or bool(renamed_chartsheets)
     active_changed = workbook._active_index != getattr(workbook, "_loaded_active_index", original_active)
     order_changed = desired_order != original_loaded_order
     changed_sheets = added or removed_any or renamed_any or order_changed
@@ -1581,6 +1584,28 @@ def _save_loaded_defined_names(workbook: Workbook, updater: Any) -> None:
     workbook._defined_names_dirty = False
 
 
+def _rename_loaded_chartsheets(workbook: Workbook, updater: Any) -> dict[str, str]:
+    """Rename loaded chartsheets through temporary names, so swaps and chains are safe."""
+    pending = [
+        sheet for sheet in workbook._chartsheets if sheet._part is not None and sheet.title != sheet._original_title
+    ]
+    if not pending:
+        return {}
+    taken = set(_sheet_order(updater)) | {sheet.title for sheet in workbook._chartsheets}
+    temporary: dict[Any, str] = {}
+    for index, sheet in enumerate(pending):
+        number = index
+        while f"~~xlspy{number}" in taken:
+            number += 1
+        name = f"~~xlspy{number}"
+        taken.add(name)
+        temporary[sheet] = name
+        rename_sheet(updater, sheet._original_title, name)
+    for sheet, name in temporary.items():
+        rename_sheet(updater, name, sheet.title)
+    return {sheet._original_title: sheet.title for sheet in pending}
+
+
 def _finish_loaded_save(workbook: Workbook, updater: Any, filename: Any) -> None:
     updater.save(filename)
     for sheet in workbook._sheets:
@@ -1588,6 +1613,8 @@ def _finish_loaded_save(workbook: Workbook, updater: Any, filename: Any) -> None
         sheet._meta_signature = _meta_signature(sheet)
         sheet._clear_dirty()
         mark_objects_saved(sheet)
+    for chartsheet in workbook._chartsheets:
+        chartsheet._original_title = chartsheet.title
     workbook._loaded_worksheet_names = set(workbook.sheetnames)
     workbook._loaded_active_index = workbook._active_index
     workbook._styles_dirty = False

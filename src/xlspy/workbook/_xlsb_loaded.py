@@ -177,8 +177,17 @@ def _sync_sheet_list(workbook: Workbook, updater: Any) -> None:
         if name in workbook._loaded_worksheet_names and name not in kept:
             updater.remove_sheet(name)
     renamed = [sheet for sheet in loaded if sheet.title != sheet._original_title]
+    renamed.extend(
+        chartsheet
+        for chartsheet in workbook._chartsheets
+        if chartsheet._part is not None and chartsheet.title != chartsheet._original_title
+    )
     # Through temporary names, so that sheets can swap titles.
-    taken = set(updater.get_sheet_names()) | {sheet.title for sheet in sheets}
+    taken = (
+        set(updater.get_sheet_names())
+        | {sheet.title for sheet in sheets}
+        | {sheet.title for sheet in workbook._chartsheets}
+    )
     temporary: dict = {}
     for sheet in renamed:
         number = len(temporary)
@@ -367,6 +376,13 @@ def save_loaded_xlsb(workbook: Workbook, filename: Any) -> None:
     _reject_unsupported_edits(workbook)
 
     renamed = {sheet._original_title: sheet.title for sheet in workbook._sheets if not _is_new(sheet)}
+    renamed.update(
+        {
+            chartsheet._original_title: chartsheet.title
+            for chartsheet in workbook._chartsheets
+            if chartsheet._part is not None and chartsheet.title != chartsheet._original_title
+        }
+    )
     _sync_sheet_list(workbook, updater)
     pivot_clears = remove_loaded_xlsb_pivots(workbook, updater)
     _save_defined_names(workbook, updater, renamed)
@@ -414,5 +430,7 @@ def save_loaded_xlsb(workbook: Workbook, filename: Any) -> None:
         sheet._original_title = sheet.title
         sheet._clear_dirty()
         remember_saved_state(sheet)
+    for chartsheet in workbook._chartsheets:
+        chartsheet._original_title = chartsheet.title
     workbook._loaded_worksheet_names = set(workbook.sheetnames)
     workbook._loaded_active_index = workbook._active_index
