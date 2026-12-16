@@ -68,6 +68,23 @@ def test_validate_bad_file(tmp_path, capsys):
     assert "xlspy:" in capsys.readouterr().err
 
 
+def test_validate_strict_reports_preserved_features(tmp_path, capsys):
+    from pathlib import Path
+
+    clean = make_book(tmp_path / "clean.xlsx")
+    assert main(["validate", str(clean), "--strict"]) == 0
+    assert capsys.readouterr().out.startswith("OK:")
+
+    linked = Path(__file__).parent / "data" / "external_ref.xlsx"
+    assert main(["validate", str(linked)]) == 0
+    assert capsys.readouterr().out.startswith("OK:")
+    assert main(["validate", str(linked), "--strict"]) == 1
+    captured = capsys.readouterr()
+    assert "WARN [readonly.external_link]" in captured.out
+    assert "external link 1 (ext.xlsx)" in captured.out
+    assert "STRICT:" in captured.err and "1 preserved or read-only feature" in captured.err
+
+
 def test_convert_round_trip(tmp_path, capsys):
     source = make_book(tmp_path / "book.xlsx")
     binary = tmp_path / "book.xlsb"

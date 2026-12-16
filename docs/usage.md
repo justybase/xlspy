@@ -30,6 +30,7 @@ without installing the script:
 xlspy sheets report.xlsx
 xlspy inspect report.xlsb --json
 xlspy validate report.xlsx
+xlspy validate report.xlsb --strict   # also fail on preserved-only/read-only features
 xlspy convert report.xlsx report.xlsb
 xlspy extract report.xlsx --sheet Sales --format csv --output sales.csv
 xlspy extract report.xlsb --sheet Sales --format jsonl --limit 1000 > sales.jsonl

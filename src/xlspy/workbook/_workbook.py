@@ -27,6 +27,7 @@ from ._properties import (
     SheetViewList,
     WorkbookSecurity,
 )
+from ._editability import EditabilityIssue, editability_issues
 from ._worksheet import Chartsheet, Worksheet, WriteOnlyWorksheet
 
 if TYPE_CHECKING:
@@ -513,6 +514,25 @@ class Workbook:
         ]
         if self._loaded:
             self._mark_loaded = True
+
+    def editability_report(self) -> list[EditabilityIssue]:
+        """Return preserved-only or read-only features that limit editing this workbook.
+
+        The report is advisory and raises nothing: an empty list means xlspy
+        found no known preserved-only feature in a loaded workbook, not that
+        every later edit is guaranteed to succeed. Issues name the sheet and
+        object and include a suggested alternative.
+
+        Examples:
+            Check a loaded workbook before editing it:
+
+            ```python
+            workbook = load_workbook("report.xlsx")
+            for issue in workbook.editability_report():
+                print(issue.code, issue.describe())
+            ```
+        """
+        return editability_issues(self)
 
     def save(self, filename: WriteTarget) -> None:
         """Write the workbook to ``filename``, a path, a ``scheme://`` URI or a

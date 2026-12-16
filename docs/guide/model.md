@@ -161,6 +161,19 @@ silently.
 | Document properties | yes | yes | yes | yes |
 | Add, remove, rename and reorder sheets | yes | yes | yes | yes |
 
+Loaded chartsheets can also be renamed; the workbook's sheet entry is updated on
+save.
+
+Before editing a loaded workbook, `workbook.editability_report()` returns
+`EditabilityIssue` entries for known preserved-only or read-only features (for
+example an uneditable pivot, read-only external links, embedded OLE objects,
+ActiveX/form controls or scenarios), without raising. Each issue carries a
+stable `code`, optional `sheet`/`object`, a `message` and an `alternative`;
+`describe()` formats one line and `as_dict()` returns JSON-ready data. The
+report is advisory: an empty list does not guarantee every edit will save.
+`xlspy validate --strict` reports the same issues and exits non-zero when any
+are found.
+
 ¹ Styles that XLSB cannot store are refused as they are for new XLSB files:
 `Alignment.relative_indent` and the `vertical`, `horizontal`, `start`, `end`
 and `outline=False` border settings raise `NotImplementedError`; font names

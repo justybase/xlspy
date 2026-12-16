@@ -104,6 +104,7 @@ _WORKBOOK_EXPORTS = {
     "CalcProperties",
     "BookView",
     "AutoFilter",
+    "EditabilityIssue",
     "load_workbook",
 }
 
@@ -230,5 +231,6 @@ __all__ = [
     "CalcProperties",
     "BookView",
     "AutoFilter",
+    "EditabilityIssue",
     "load_workbook",
 ]

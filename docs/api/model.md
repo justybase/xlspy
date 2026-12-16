@@ -12,6 +12,8 @@ description: "load_workbook and the openpyxl-compatible Workbook, Worksheet and 
 
 ::: xlspy.workbook._workbook.Workbook
 
+::: xlspy.workbook._editability.EditabilityIssue
+
 ::: xlspy.workbook._worksheet.Worksheet
 
 ::: xlspy.workbook._reader.ReadOnlyWorksheet

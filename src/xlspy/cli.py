@@ -127,8 +127,17 @@ def _command_validate(args: argparse.Namespace) -> int:
     workbook = load_workbook(args.path)
     try:
         sheet_count = len(workbook._sheets)
+        issues = workbook.editability_report() if args.strict else []
     finally:
         workbook.close()
+    if args.strict and issues:
+        for issue in issues:
+            print(f"WARN [{issue.code}] {issue.describe()}")
+        print(
+            f"STRICT: {args.path}: {len(issues)} preserved or read-only feature(s)",
+            file=sys.stderr,
+        )
+        return 1
     print(f"OK: {args.path} ({sheet_count} sheets, {len(names)} readable)")
     return 0
 
@@ -586,6 +595,11 @@ def build_parser() -> argparse.ArgumentParser:
     validate = commands.add_parser("validate", help="parse every sheet and report errors")
     validate.add_argument("path")
     validate.add_argument("--quick", action="store_true", help="open the package without reading rows")
+    validate.add_argument(
+        "--strict",
+        action="store_true",
+        help="also report preserved-only or read-only features and fail when any are found",
+    )
     validate.set_defaults(handler=_command_validate)
 
     convert = commands.add_parser("convert", help="rewrite a workbook as another format")

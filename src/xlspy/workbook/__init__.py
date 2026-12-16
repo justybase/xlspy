@@ -43,11 +43,13 @@ from ._model import (
     WriteOnlyCell,
     WriteOnlyWorksheet,
 )
+from ._editability import EditabilityIssue
 from ._reader import ReadOnlyCell, ReadOnlyWorksheet, load_workbook
 from ._styles import XlsxStyleTable
 
 __all__ = [
     "AutoFilter",
+    "EditabilityIssue",
     "BookView",
     "CalcProperties",
     "Cell",
