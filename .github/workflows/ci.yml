@@ -225,10 +225,10 @@ jobs:
 
       # The Rust unit tests and the pytest suite against an instrumented build
       # of xlspy._rs_core (a copy of the package; the installed module is not
-      # touched). Reported only: no threshold yet.
+      # touched). The floor is a starting ratchet: raise it as coverage grows.
       - name: Measure
         run: |
-          python tools/rust_coverage.py --lcov | tee rust-coverage.txt
+          python tools/rust_coverage.py --lcov --fail-under-lines 85 | tee rust-coverage.txt
           { echo '```'; sed -n '/^Filename/,/^TOTAL/p' rust-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the report
@@ -440,6 +440,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+        with:
+          # The diff coverage step needs the base revision in history.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -475,6 +478,10 @@ jobs:
         run: |
           python -m coverage report
           python -m coverage xml
+          python -m coverage json -o coverage.json
+
+      - name: Diff coverage of changed source lines
+        run: python tools/diff_coverage.py --coverage coverage.json --min 90
 
       - name: Upload coverage report
         if: always()

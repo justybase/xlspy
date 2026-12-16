@@ -99,6 +99,13 @@ def main() -> int:
     parser.add_argument("--lcov", action="store_true", help="also write OUT/lcov.info")
     parser.add_argument("--no-pytest", action="store_true", help="only the Rust unit tests")
     parser.add_argument("--no-cargo-test", action="store_true", help="only the pytest run")
+    parser.add_argument(
+        "--fail-under-lines",
+        type=float,
+        default=None,
+        metavar="PERCENT",
+        help="exit non-zero when total Rust line coverage is below PERCENT",
+    )
     args, extra = parser.parse_known_args()
     args.tests = [*args.tests, *extra]
 
@@ -151,9 +158,29 @@ def main() -> int:
     cargo(*report)
     if args.html:
         cargo(*report, "--html", "--output-dir", str(args.out / "html"))
-    if args.lcov:
-        cargo(*report, "--lcov", "--output-path", str(args.out / "lcov.info"))
+    lcov = args.out / "lcov.info"
+    if args.lcov or args.fail_under_lines is not None:
+        cargo(*report, "--lcov", "--output-path", str(lcov))
+    if args.fail_under_lines is not None:
+        found, hit = _lcov_line_totals(lcov)
+        if found == 0:
+            raise SystemExit("luci.info has no line records to check")
+        percent = 100.0 * hit / found
+        print(f"Rust line coverage: {percent:.2f}% ({hit}/{found}); floor {args.fail_under_lines:.2f}%")
+        if percent < args.fail_under_lines:
+            return 1
     return 0
+
+
+def _lcov_line_totals(path: Path) -> tuple[int, int]:
+    """Return (lines found, lines hit) from an LCOV file."""
+    found = hit = 0
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("LF:"):
+            found += int(line[3:])
+        elif line.startswith("LH:"):
+            hit += int(line[3:])
+    return found, hit
 
 
 if __name__ == "__main__":
