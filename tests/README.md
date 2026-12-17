@@ -122,10 +122,11 @@ python -m pytest tests/test_excel_com_conformance.py tests/test_excel_com_ignore
 
 ## Excel-written corpus and local Excel validation
 
-`tests/data/excel_365/` holds `features.xlsx` and `features.xlsb` written by
-desktop Excel (Microsoft 365 reports version 16.0) plus `manifest.json` with the
-build and file hashes. CI reads the committed corpus without Excel; regenerate
-it on Windows with office installed:
+`tests/data/excel_365/` holds `features.xlsx`/`features.xlsb` (values, styles,
+tables, notes) and `rich_formulas.xlsx`/`rich_formulas.xlsb` (rich-text runs,
+365-era formulas) written by desktop Excel (Microsoft 365 reports version
+16.0) plus `manifest.json` with the build and file hashes. CI reads the
+committed corpus without Excel; regenerate it on Windows with office installed:
 
 ```bash
 python tools/make_excel_fixtures.py

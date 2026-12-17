@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI enforces an 85% Rust line coverage floor and 90% diff coverage on changed
   Python source lines. The guide feature tables are generated from
   `docs/feature-matrix.toml`, and architecture decisions are recorded in ADRs.
+- The Excel-written test corpus gains `rich_formulas.xlsx`/`.xlsb` (rich-text
+  runs and 365-era formulas written by Excel 16.0 build 20625.0), the nightly
+  latest-dependencies job is blocking, and the dated validation notes are
+  marked as a snapshot history superseded by the current limitations.
 
 ## [1.3.0] - 2026-12-14
 

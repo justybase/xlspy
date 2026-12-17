@@ -107,12 +107,13 @@ jobs:
           path: build/bench-${{ matrix.os }}.json
 
   latest-deps:
-    name: Latest openpyxl/pandas/polars (non-blocking)
+    name: Latest openpyxl/pandas/polars
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Upstream releases are a signal, not a release gate: the pinned suite in
-    # ci.yml stays the reference.
-    continue-on-error: true
+    # Blocking since the job ran green as a non-blocking signal from
+    # 2026-11-20 to 2026-12-17: an upstream incompatibility now fails the
+    # nightly build instead of scrolling past. The pinned suite in ci.yml
+    # stays the release reference.
 
     steps:
       - uses: actions/checkout@v5

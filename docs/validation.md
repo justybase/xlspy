@@ -42,6 +42,26 @@ Excel 2016 and Microsoft 365 both report version 16.0; the build number
 distinguishes them. CI cannot replace this step, but the committed artifact
 keeps the result reviewable.
 
+The Excel builds actually exercised (all on Windows 11, desktop Excel):
+
+| Build | Channel (as reported) | Validation run | Corpus (`tests/data/excel_365/`) |
+| :--- | :--- | :--- | :--- |
+| 20527.0 | Microsoft 365 (16.0) | 2026-11-20 (`4343d33`) | original `features.*` corpus |
+| 20625.0 | Microsoft 365 (16.0) | 2026-12-13/14 in the table below; 2026-12-17, 345 passed at `b2d6da2` | regenerated `features.*` plus `rich_formulas.*` (rich-text runs, XLOOKUP/LET etc.) on 2026-12-17 |
+
+No other Excel version (2016, 2019, 2021, for the web) has been run against
+this suite; see Known limitations above.
+
+The Excel builds actually exercised (all on Windows 11, desktop Excel):
+
+| Build | Channel (as reported) | Validation run | Corpus (`tests/data/excel_365/`) |
+| :--- | :--- | :--- | :--- |
+| 20527.0 | Microsoft 365 (16.0) | 2026-11-20 (`4343d33`) | original `features.*` corpus |
+| 20625.0 | Microsoft 365 (16.0) | 2026-12-13/14 in the table below; 2026-12-17, 345 passed at `b2d6da2` | regenerated `features.*` plus `rich_formulas.*` (rich-text runs, XLOOKUP/LET etc.) on 2026-12-17 |
+
+No other Excel version (2016, 2019, 2021, for the web) has been run against
+this suite; see Known limitations above.
+
 | Date | Excel | Commit | Result |
 | :--- | :--- | :--- | :--- |
 | 2026-12-14 | 16.0 (20625.0) | `6cb4905` | 345 passed, 0 failed, 23 skipped |
@@ -62,6 +82,16 @@ The LibreOffice tests (`pytest -m libreoffice`) are a secondary check: headless
 LibreOffice can convert the output and read basic cells, but its XLSX/XLSB
 support is not Excel. A LibreOffice failure is informative, not release-blocking,
 unless it shows a package that Excel also refuses.
+
+## Validation history
+
+The dated sections below are snapshots: each records what was true, tested
+and supported on its date. Statements about scope and limits in them (for
+example that XLSB threaded comments are read-only, or that loaded XLSB
+pivots are preserved) are superseded by [Known limitations](#known-limitations)
+above, the [feature support table](guide/objects.md#feature-support) and the
+[Changelog](../CHANGELOG.md). Read them as history, not as the current
+support matrix.
 
 ## Threaded comment validation (2026-11-21)
 
@@ -615,10 +645,11 @@ COM tests check print areas through the sheet's `Print_Area` name instead. Cover
 were installed into an isolated, ignored `tmp/coverage-tools` directory and made
 available through `PYTHONPATH`; the library gained no runtime dependencies.
 
-Supported scope: classic XLSX/XLSB notes, XLSX/XLSM threaded comments,
-XLSX/XLSM/XLSB template updates, scalar formula edits, user-defined names and
-legacy sheet/workbook protection. XLSB threaded comments are read and preserved,
-not edited; grouped-formula edits and reading note dimensions are not
+Supported scope at that date (2026-10-20): classic XLSX/XLSB notes,
+XLSX/XLSM threaded comments, XLSX/XLSM/XLSB template updates, scalar formula
+edits, user-defined names and legacy sheet/workbook protection. XLSB threaded
+comments were then read and preserved, not edited (they are editable since
+0.17.0); grouped-formula edits and reading note dimensions were not
 implemented. See the [usage guide](guide/objects.md#comments-and-template-metadata-xlsxxlsmxlsb)
 for the public APIs and limits.
 

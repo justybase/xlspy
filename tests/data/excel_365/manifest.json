@@ -1,11 +1,13 @@
 {
   "excel": {
     "version": "16.0",
-    "build": "20527.0"
+    "build": "20625.0"
   },
-  "generated": "2026-11-20",
+  "generated": "2026-12-17",
   "files": {
-    "features.xlsx": "ea969d7395fe2c578fc2ea4b8af80aad04bb2bf20f21c4f43de69a9c325d74ef",
-    "features.xlsb": "8f01d5493b7fa9e10a94c6be36ebd0e9f2be76358bf61cbaf3301dff1fffd845"
+    "features.xlsx": "edc6c06dff07e776e24ae6a7098230393d3fcd04ced3efe9de6dac9c3e167090",
+    "features.xlsb": "18e647ee9bddb451d16b9a03603e9213b34f00d68d9ce432284f08f3879b4015",
+    "rich_formulas.xlsx": "0e71a4a5394d36c31c09ea0b140d5d79d669908ecea95bd4571dd1c3f657abc9",
+    "rich_formulas.xlsb": "e7d8ab66e313f6ef18ec7207af6e1e7c5bc6bb206cfdaeb0d1db4550ec270361"
   }
 }
