@@ -442,14 +442,14 @@ pub fn encode_xlsb_row_inline<'py>(
             "ss_dict and ss_list must be given together",
         ));
     };
-    let uniq = match sst_uniq {
-        Some(value) => u32_mask(value)?,
-        None => 0,
+    // The counters are the caller's table state; defaulting them to zero
+    // would reissue index 0 for a new string and corrupt the table.
+    let (Some(sst_uniq), Some(sst_all)) = (sst_uniq, sst_all) else {
+        return Err(PyTypeError::new_err(
+            "sst_uniq and sst_all must be given with ss_dict/ss_list",
+        ));
     };
-    let all = match sst_all {
-        Some(value) => u32_mask(value)?,
-        None => 0,
-    };
+    let (uniq, all) = (u32_mask(sst_uniq)?, u32_mask(sst_all)?);
     let dict = ss_dict
         .cast::<PyDict>()
         .map_err(|_| PyTypeError::new_err("ss_dict must be a dict"))?;

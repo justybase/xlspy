@@ -137,6 +137,24 @@ WidthMeter: Any = _impl.get("WidthMeter")
 general_number_text: Any = _impl.get("general_number_text")
 
 
+def _inline_encoder_supports_sst(native: Any) -> bool:
+    """Whether ``encode_xlsb_row_inline`` takes a shared-string table.
+
+    A stale in-tree build (an older ``_rs_core.cp3xx-*.pyd`` next to a newer
+    one) has the pre-SST signature; probing it once here lets the wrapper
+    decline to the Python encoder instead of raising TypeError per row."""
+    if native is None:
+        return False
+    try:
+        native([], 0, None, None, None, None, {}, [], 0, 0)
+    except TypeError:
+        return False
+    return True
+
+
+_inline_supports_sst = _inline_encoder_supports_sst(_native_encode_xlsb_row_inline)
+
+
 def encode_xlsb_row_inline(
     row: Any,
     row_idx: int,
@@ -146,8 +164,8 @@ def encode_xlsb_row_inline(
     cell_hook: Any = None,
     ss_dict: Any = None,
     ss_list: Any = None,
-    sst_unique_count: int = 0,
-    sst_all_count: int = 0,
+    sst_unique_count: Any = None,
+    sst_all_count: Any = None,
 ) -> Any:
     """Row bytes with inline text cells natively, or None to use the Python
     writer (over-long or unpaired-surrogate text, tuple-formatted cells whose
@@ -159,6 +177,8 @@ def encode_xlsb_row_inline(
     native = _native_encode_xlsb_row_inline
     if native is None:
         return None
+    if ss_dict is not None and not _inline_supports_sst:
+        return None  # a stale native build without the SST form: Python writes the row
     if ss_dict is not None:
         return native(
             row,
