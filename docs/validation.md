@@ -81,7 +81,7 @@ and supported on its date. Statements about scope and limits in them (for
 example that XLSB threaded comments are read-only, or that loaded XLSB
 pivots are preserved) are superseded by [Known limitations](#known-limitations)
 above, the [feature support table](guide/objects.md#feature-support) and the
-[Changelog](../CHANGELOG.md). Read them as history, not as the current
+[Changelog](https://github.com/justybase/xlspy/blob/main/CHANGELOG.md). Read them as history, not as the current
 support matrix.
 
 ## Threaded comment validation (2026-11-21)
