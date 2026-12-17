@@ -157,7 +157,7 @@ silently.
 | Conditional formatting | yes | yes 4 | yes 4 | yes 4 |
 | Tables | yes | yes | yes | yes 5 |
 | Charts, images | yes | add, edit 6 | yes | add, remove |
-| Pivot tables | yes | edit, remove 8 | yes (read-only) | preserved, edits refused 8 |
+| Pivot tables | yes | edit, remove 8 | yes | edit, remove 8 |
 | Auto filter range | yes | yes | yes | yes 7 |
 | Document properties | yes | yes | yes | yes |
 | Add, remove, rename and reorder sheets | yes | yes | yes | yes |

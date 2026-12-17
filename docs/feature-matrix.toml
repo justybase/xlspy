@@ -233,8 +233,8 @@ xlsb_save = "add, remove"
 feature = "Pivot tables"
 xlsx_read = "yes"
 xlsx_save = "edit, remove 8"
-xlsb_read = "yes (read-only)"
-xlsb_save = "preserved, edits refused 8"
+xlsb_read = "yes"
+xlsb_save = "edit, remove 8"
 
 [[loaded]]
 feature = "Auto filter range"

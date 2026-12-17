@@ -356,7 +356,7 @@ def _resolve_field_names(field_names: list[str], indexes: list[int]) -> tuple[st
 
 
 def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[int, str] | None = None) -> None:
-    """Attach an XLSB sheet's pivot tables to the model, read-only for now."""
+    """Attach an XLSB sheet's pivot tables to the model, with the same editability rules as XLSX."""
     formats = formats or {}
     pivot_parts = [
         target
@@ -381,13 +381,21 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
         row_fields = facts["row_fields"] or [i for i, axis in enumerate(facts["vd_axes"]) if axis & 0x01]
         col_fields = facts["col_fields"] or [i for i, axis in enumerate(facts["vd_axes"]) if axis & 0x02]
         data_fields: list[LoadedPivotField] = []
-        for column, function, caption, numfmt in facts["data_fields"]:
+        reasons: list[str] = []
+        for column, function, caption, numfmt, settings in facts["data_fields"]:
             fmt_id = int(numfmt) if numfmt else None
             field_name = field_names[column] if 0 <= column < len(field_names) else str(column)
+            function_name = str(function)
+            if column < 0:
+                reasons.append("a data field without a source column is not editable")
+            if any(settings):
+                reasons.append("'show values as' calculations are not editable")
+            if function_name not in SUPPORTED_PIVOT_FUNCTIONS:
+                reasons.append(f"the {function_name!r} aggregation is not editable")
             data_fields.append(
                 LoadedPivotField(
                     field=field_name,
-                    function=str(function),
+                    function=function_name,
                     name=str(caption) if caption is not None else None,
                     number_format=(formats.get(fmt_id) or BUILTIN_FORMATS.get(fmt_id)) if fmt_id else None,
                     _num_fmt_id=fmt_id,
@@ -412,7 +420,8 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
                 _cache_part=cache_part,
                 _records_part=records_part,
                 _sheet_part=sheet_path,
-                _supports_edit=True,
+                _supports_edit=not reasons,
+                _unsupported_reason="; ".join(dict.fromkeys(reasons)) or None,
                 _has_hidden_items=any(is_hidden for items in facts["field_items"].values() for _i, is_hidden in items),
                 _row_field_indexes=tuple(facts["row_fields"]),
                 _col_field_indexes=tuple(facts["col_fields"]),

@@ -879,3 +879,74 @@ def test_unsupported_pivot_is_preserved_and_edit_refused(tmp_path):
             workbook.save(path)
     finally:
         workbook.close()
+
+
+def _mutate_xlsb_pivot_data_field(path, *, offset, fmt, value):
+    """Rewrite the pivotTable1.bin part with one SXDI DWORD replaced."""
+    import struct
+
+    from xlspy._xlsb_metadata import records
+    from xlspy.biff_utils import build_record
+
+    with zipfile.ZipFile(path) as archive:
+        entries = [(item, archive.read(item.filename)) for item in archive.infolist()]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for item, data in entries:
+            if item.filename == "xl/pivotTables/pivotTable1.bin":
+                for record, payload in records(data):
+                    if record.record_id == 0x125:
+                        mutated = bytearray(payload)
+                        struct.pack_into(fmt, mutated, offset, value)
+                        data = (
+                            data[: record.header_start]
+                            + build_record(record.record_id, bytes(mutated))
+                            + data[record.data_end :]
+                        )
+                        break
+            target.writestr(item, data)
+    path.write_bytes(out.getvalue())
+
+
+@pytest.mark.parametrize(
+    "offset,fmt,value,needle",
+    [
+        (4, "<I", 7, "aggregation"),  # a subtotal code xlspy cannot edit to or from
+        (12, "<I", 1, "show values as"),  # the SXDI show-as/base DWORDs, rewritten as zero on edit
+        (0, "<i", -1, "without a source column"),  # a data field with no source field
+    ],
+)
+def test_unsupported_xlsb_pivot_is_preserved_and_edit_refused(tmp_path, offset, fmt, value, needle):
+    # The XLSB reader applies the same editability refusals as the XLSX one:
+    # the pivot loads preserved, an unrelated edit saves it untouched, and an
+    # edit attempt is refused before anything is written.
+    path = make_xlsb_pivot_book(tmp_path / "book.xlsb")
+    _mutate_xlsb_pivot_data_field(path, offset=offset, fmt=fmt, value=value)
+    with zipfile.ZipFile(path) as archive:
+        part_before = archive.read("xl/pivotTables/pivotTable1.bin")
+
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.supports_edit is False
+        assert needle in pivot.unsupported_reason
+        issues = workbook.editability_report()
+        assert [issue.code for issue in issues] == ["preserved.pivot"]
+        assert needle in issues[0].message
+        workbook["Data"]["F1"] = "note"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with zipfile.ZipFile(path) as archive:
+        assert archive.read("xl/pivotTables/pivotTable1.bin") == part_before
+
+    before = path.read_bytes()
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        pivot.data_fields[0].function = "sum"
+        with pytest.raises(UnsupportedFeatureError, match="cannot be edited"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+    assert path.read_bytes() == before

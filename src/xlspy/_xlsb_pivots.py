@@ -611,10 +611,15 @@ def decode_pivot_table(data: bytes) -> dict[str, Any]:
         elif kind == _PI and len(payload) >= 4:
             facts["page_fields"].append(struct.unpack_from("<I", payload, 0)[0])
         elif kind == _DI and len(payload) >= 25:
-            column, code, _b1, _b2, _b3, numfmt = struct.unpack_from("<6I", payload, 0)
+            # The three DWORDs after the subtotal code carry the "show values
+            # as" calculation (showAs/baseField/baseItem); xlspy writes zeros
+            # there and rewrites them as zeros when a pivot is edited, so a
+            # nonzero triple marks a calculation the edit path cannot keep.
+            column, code, show_as, base_field, base_item, numfmt = struct.unpack_from("<i5I", payload, 0)
             caption = _wide_at(payload, 25)
             function = _XLSB_CODE_FUNCTIONS.get(code, f"code{code}")
-            facts["data_fields"].append((column, function, caption[0] if caption else None, numfmt))
+            settings = (show_as, base_field, base_item)
+            facts["data_fields"].append((column, function, caption[0] if caption else None, numfmt, settings))
         elif kind == _STYLE and len(payload) >= 2:
             try:
                 style = read_wide(payload, 2, nullable=True)[0]

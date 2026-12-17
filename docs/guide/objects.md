@@ -356,8 +356,8 @@ The pivot must be written by the same call (by its `name=` or its generated
 and the field must be one of its row, column or page fields; a timeline may
 also sit on any date column of the pivot's source table. Both writers
 support them (XLSB timeline parts are XML parts, as Excel stores them). A
-loaded workbook reads them back as `ws.pivot_slicers` and `ws.timelines`
-(read-only) and keeps their parts when saved.
+loaded workbook reads them back as `ws.pivot_slicers` and `ws.timelines`;
+editing them is covered under [Editing a loaded pivot table](#editing-a-loaded-pivot-table).
 
 ### Shapes and KPI cards
 

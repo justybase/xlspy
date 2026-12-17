@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slicer cache refers to it; removing its source table is refused with a
   specific message.
 
+### Fixed
+
+- A loaded XLSB pivot with an unsupported aggregation, a data field without a
+  source column, or "show values as" settings now loads with
+  `supports_edit=False` and the specific reason, as in XLSX, instead of being
+  silently rewritten (the SXDI show-as fields were reset to zero on save);
+  `Workbook.editability_report()` lists it. Untouched, its part is preserved.
+
 ### Internal
 
 - The performance gate covers writing, reading, model loading/saving, updater
