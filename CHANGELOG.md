@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-17
+
 ### Added
 
 - Loaded chartsheets can be renamed in XLSX and XLSB; the new title is saved
@@ -37,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds a pivot table no longer replaces the sheet part with a pivot cache
   part (the table sync reused the sheet-data variable for cache data), which
   silently dropped the sheet's cells.
+- A stale in-tree native build without the shared-string form of
+  `encode_xlsb_row_inline` declines inline XLSB rows to the Python encoder
+  again instead of raising `TypeError`; the SST counts are now required with
+  the table so a new rich string cannot reuse index 0.
 
 ### Internal
 

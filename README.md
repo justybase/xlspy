@@ -14,7 +14,7 @@ Style the result with charts, tables, formatting, and cell notes — all from Py
 
 **2.5 million cells in under a second, as XLSB.**
 
-Times are medians of three runs. The Windows row was measured with xlspy 1.3.0
+Times are medians of three runs. The Windows row was measured with xlspy 1.4.0
 on Python 3.14.2 (2026-12-16). WSL2 and macOS rows are historical xlspy 0.14.0
 measurements on Python 3.14 (2026-11-05), so cross-platform differences are
 indicative, not a controlled hardware comparison.
@@ -42,7 +42,7 @@ Windows run). The writer comparisons use inline strings for xlspy,
 `constant_memory` for xlsxwriter, and `write_only`/`read_only` for openpyxl.
 Read timings are medians of three end-to-end runs with a warm page cache. Raw
 results and methodology:
-[benchmarks](https://justybase.github.io/xlspy/benchmarks/#xlspy-130-main-20261216-windows).
+[benchmarks](https://justybase.github.io/xlspy/benchmarks/#xlspy-140-main-20261216-windows).
 [See the full comparisons, hardware, and methodology →](https://justybase.github.io/xlspy/benchmarks/)
 
 ## Made for the work behind the workbook

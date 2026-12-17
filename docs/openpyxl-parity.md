@@ -8,7 +8,7 @@ xlspy's workbook model targets practical openpyxl compatibility for reading,
 editing and saving workbooks. The compatibility harness in
 `tests/openpyxl_compat/` is the executable definition of that target.
 
-**Current status (xlspy 1.3.0):** all **93** compatibility tests pass with no
+**Current status (xlspy 1.4.0):** all **93** compatibility tests pass with no
 open gaps or xfails. The gap manifest in
 `tests/openpyxl_compat/expected_gaps.toml` is therefore empty; an unexpected
 missing API fails a test instead of being recorded as an expected failure.

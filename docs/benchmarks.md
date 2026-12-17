@@ -8,12 +8,12 @@ description: "xlspy read and write benchmarks with hardware, datasets and reprod
 
 `xlspy` includes a **native extension** (`_rs_core`, Rust/PyO3) that accelerates XLSB read and write, the XLSX read and write paths and workbook-model loading. It is enabled by default. Set `XLSPY_ACCEL=python` to force the pure-Python fallback.
 
-The newest measurements are from the xlspy 1.3.0 development tree on Windows (2026-12-16). Earlier cross-platform tables remain as historical baselines: the [0.14.0 candidate](#release-candidate-0140-2026-11-05) has WSL2 and Mac measurements, the [Rust baseline](#rust-benchmark-baseline-2026-11-02) and later sections keep older Windows runs, and the [historical C-extension results](#historical-results-c-extension-2026-10-19-to-2026-10-30) predate the Rust port.
+The newest measurements are from the xlspy 1.4.0 development tree on Windows (2026-12-16). Earlier cross-platform tables remain as historical baselines: the [0.14.0 candidate](#release-candidate-0140-2026-11-05) has WSL2 and Mac measurements, the [Rust baseline](#rust-benchmark-baseline-2026-11-02) and later sections keep older Windows runs, and the [historical C-extension results](#historical-results-c-extension-2026-10-19-to-2026-10-30) predate the Rust port.
 
-## xlspy 1.3.0 main (2026-12-16, Windows)
+## xlspy 1.4.0 main (2026-12-16, Windows)
 
 Windows 11 (build 26300), AMD Ryzen 7 7840HS (16 logical CPUs), Python 3.14.2,
-openpyxl 3.1.5, xlsxwriter 3.3.1, xlspy 1.3.0 source tree. Output went to NTFS;
+openpyxl 3.1.5, xlsxwriter 3.3.1, xlspy 1.4.0 source tree. Output went to NTFS;
 times are medians of three runs.
 
 ### Large writer comparison (50,000 × 50)
