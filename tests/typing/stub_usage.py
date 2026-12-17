@@ -30,6 +30,7 @@ def _accepted_calls() -> None:
     core.encode_xlsb_row(["a"], {}, [], 0, 0, 0)
     core.encode_xlsb_row(["a"], {}, [], 0, 0, 0, [1, 2], {("s", 1): 3}, b"\x00")
     core.encode_xlsb_row_inline(["a"], 0, 5)
+    core.encode_xlsb_row_inline(["a"], 0, None, None, None, None, {}, [], 0, 0)
     core.encode_xlsx_row(["a"], {}, [], 0, 0, 0, True, None, None, ' s="1"')
     core.encode_update_xlsx_row(("a", 1), 2, [0, 3], 0, "", None, lambda cell, col: "<c/>", False)
     core.encode_update_xlsb_row(["a"], 0, 0, [], 0, lambda text: 0, lambda cell, col: b"", True)

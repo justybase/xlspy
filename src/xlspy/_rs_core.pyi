@@ -81,7 +81,11 @@ def encode_xlsb_row_inline(
     fmt_xf: dict[Any, int] | None = None,
     row_header: bytes | None = None,
     cell_hook: _CellHook | None = None,
-) -> bytes | None: ...
+    ss_dict: dict[str, int] | None = None,
+    ss_list: list[str] | None = None,
+    sst_uniq: int | None = None,
+    sst_all: int | None = None,
+) -> bytes | tuple[bytes, int, int] | None: ...
 def encode_xlsx_row(
     row: Sequence[Any],
     ss_dict: dict[str, int],

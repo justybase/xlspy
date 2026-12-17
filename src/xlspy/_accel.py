@@ -144,15 +144,34 @@ def encode_xlsb_row_inline(
     fmt_xf: Any = None,
     row_header: Any = None,
     cell_hook: Any = None,
+    ss_dict: Any = None,
+    ss_list: Any = None,
+    sst_unique_count: int = 0,
+    sst_all_count: int = 0,
 ) -> Any:
     """Row bytes with inline text cells natively, or None to use the Python
     writer (over-long or unpaired-surrogate text, tuple-formatted cells whose
     xf is not in ``fmt_xf`` yet). ``row_header`` replaces the default
     BrtRowHdr record; ``cell_hook(cell, column, xf, row)`` encodes the cells
-    of other types (see ``cells.rs``, ``call_hook``)."""
+    of other types (see ``cells.rs``, ``call_hook``). With a shared-string
+    table the result is ``(bytes, sst_unique_count, sst_all_count)`` and only
+    rich-text cells use the table; plain text stays inline."""
     native = _native_encode_xlsb_row_inline
     if native is None:
         return None
+    if ss_dict is not None:
+        return native(
+            row,
+            row_idx,
+            style_ids,
+            fmt_xf,
+            row_header,
+            cell_hook,
+            ss_dict,
+            ss_list,
+            sst_unique_count,
+            sst_all_count,
+        )
     if cell_hook is not None:
         return native(row, row_idx, style_ids, fmt_xf, row_header, cell_hook)
     if fmt_xf is not None or row_header is not None:

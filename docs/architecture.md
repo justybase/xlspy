@@ -208,9 +208,11 @@ handing the whole row back: the hook returns the value the Python encoder would
 write (a numpy scalar's `.item()`, None for pandas' `NaT` and `NA`, `str()` of
 anything else), the encoded cell (an XLSB formula, compiled in Python), a
 `(text, xf)` pair (a link in a styled cell), or `NotImplemented`, and then the row
-goes to the Python encoder after all. Only rich text, `(Hyperlink, Style)` cells,
-array formulas and the first row that needs a new style variant (a format overlay, a
-styled date or link) still do.
+goes to the Python encoder after all. Only rich text in the XLSX encoder,
+`(Hyperlink, Style)` cells, array formulas and the first row that needs a new
+style variant (a format overlay, a styled date or link) still do; in XLSB a
+rich-text cell goes through the hook as a shared-string key in both string
+modes, and the inline encoder takes the table for those cells.
 
 | Rust module | Does | Python counterpart |
 |---|---|---|

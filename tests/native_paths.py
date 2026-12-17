@@ -168,9 +168,6 @@ SCENARIOS: list[Scenario] = [
         "rich text, inline strings",
         lambda n: _rows(n, ["x", "r"], lambda i: [i, _rich(i)]),
         shared_strings=False,
-        max_python_rows=1 << 30,
-        max_scalar_hook=None,
-        gap="rich text is a shared string: the row stays in Python",
     ),
 ]
 

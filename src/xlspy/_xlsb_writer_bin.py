@@ -457,10 +457,11 @@ class _XlsbBinMixin(_XlsbWriterHost):
                     # The array group is written by the Python encoder.
                     return NotImplemented
                 return formula_cell(cell, col, style, formula_context(), sheet=sheet_name, row=row)
-            if isinstance(cell, CellRichText) and self._use_shared_strings:
+            if isinstance(cell, CellRichText):
                 # Rich text is a string of the shared table under a tuple key (see
-                # _write_rich_str); without runs it is plain text. Inline strings
-                # have no table for it: that row stays with the Python encoder.
+                # _write_rich_str); without runs it is plain text. With inline
+                # strings the native inline encoder takes the same table for
+                # these cells only (see encode_xlsb_row_inline).
                 text, runs = self._rich_runs(cell)
                 if not runs:
                     return text
@@ -633,7 +634,20 @@ class _XlsbBinMixin(_XlsbWriterHost):
             if c_result is not None:
                 cell_data, self._sst_unique_count, self._sst_all_count = c_result
         else:
-            cell_data = encode_xlsb_row_inline(row, row_idx, style_ids, fmt_xf, row_header, cell_hook)
+            result = encode_xlsb_row_inline(
+                row,
+                row_idx,
+                style_ids,
+                fmt_xf,
+                row_header,
+                cell_hook,
+                self._shared_strings_dict,
+                self._shared_strings,
+                self._sst_unique_count,
+                self._sst_all_count,
+            )
+            if result is not None:
+                cell_data, self._sst_unique_count, self._sst_all_count = result
         if cell_data is None:
             return False
         for link_row, link_col, link in pending_links:

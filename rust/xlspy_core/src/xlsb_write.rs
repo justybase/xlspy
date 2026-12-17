@@ -17,9 +17,11 @@ use crate::text::{CELL_TEXT_LIMIT, CodePoints};
 use crate::types::{decimal_type, int_as_i64, style_type};
 
 /// Where text cells go: the shared-strings table, or inline (BrtCellSt).
+/// Inline rows may still carry a table for rich-text cells, which are
+/// shared strings even when plain text is written inline.
 enum Strings<'a, 'py> {
     Shared(Sst<'a, 'py>),
-    Inline,
+    Inline(Option<Sst<'a, 'py>>),
 }
 
 struct RowBuf {
@@ -64,7 +66,7 @@ fn text_cell(
             buf.cell([0x07, 0x0C], col, style_ref);
             buf.out.extend_from_slice(&idx.to_le_bytes());
         }
-        Strings::Inline => {
+        Strings::Inline(_) => {
             // The count is in UTF-16 code units, as Excel reads it.  Lone
             // surrogates and over-long text go to Python, which owns the error.
             let cps = CodePoints::of(s)?;
@@ -306,22 +308,27 @@ fn encode_row<'py>(
                     Hooked::Fallback => return Ok(None),
                     Hooked::Raw(raw) => buf.out.extend_from_slice(raw.as_bytes()),
                     // Rich text is a shared string with a tuple for its key, written like
-                    // any other string cell; inline strings have no table for it.
-                    Hooked::SstKey(key) => match strings {
-                        Strings::Shared(sst) => {
-                            let idx = sst.index_key(&key)?;
-                            let style_ref = if hook_style != 0 {
-                                hook_style
-                            } else if row_idx == 0 {
-                                3
-                            } else {
-                                0
-                            };
-                            buf.cell([0x07, 0x0C], col, style_ref);
-                            buf.out.extend_from_slice(&idx.to_le_bytes());
-                        }
-                        Strings::Inline => return Ok(None),
-                    },
+                    // any other string cell; an inline row only takes it when the
+                    // caller gave the encoder a table for those cells.
+                    Hooked::SstKey(key) => {
+                        let sst = match strings {
+                            Strings::Shared(sst) => Some(sst),
+                            Strings::Inline(sst) => sst.as_mut(),
+                        };
+                        let Some(sst) = sst else {
+                            return Ok(None);
+                        };
+                        let idx = sst.index_key(&key)?;
+                        let style_ref = if hook_style != 0 {
+                            hook_style
+                        } else if row_idx == 0 {
+                            3
+                        } else {
+                            0
+                        };
+                        buf.cell([0x07, 0x0C], col, style_ref);
+                        buf.out.extend_from_slice(&idx.to_le_bytes());
+                    }
                     Hooked::Value(value, xf) => {
                         match value_cell(&mut buf, &value, strings, col, row_idx, xf, decimal)? {
                             Value::Done => {}
@@ -393,9 +400,13 @@ pub fn encode_xlsb_row<'py>(
 }
 
 /// Encode a single XLSB row with inline text cells.  Returns bytes, or None
-/// to use the Python encoder.  Takes no shared-string state.
+/// to use the Python encoder.  With a shared-string table the plain text
+/// cells stay inline and only rich-text cells (a tuple key from the hook)
+/// go to the table; then the result is (bytes, sst_uniq, sst_all) and a
+/// declined row rolls its table additions back, as in `encode_xlsb_row`.
 #[pyfunction]
-#[pyo3(signature = (row, row_idx, style_ids=None, fmt_xf=None, row_header=None, cell_hook=None))]
+#[pyo3(signature = (row, row_idx, style_ids=None, fmt_xf=None, row_header=None, cell_hook=None, ss_dict=None, ss_list=None, sst_uniq=None, sst_all=None))]
+#[allow(clippy::too_many_arguments)]
 pub fn encode_xlsb_row_inline<'py>(
     py: Python<'py>,
     row: &Bound<'py, PyAny>,
@@ -404,19 +415,75 @@ pub fn encode_xlsb_row_inline<'py>(
     fmt_xf: Option<&Bound<'py, PyAny>>,
     row_header: Option<&Bound<'py, PyAny>>,
     cell_hook: Option<&Bound<'py, PyAny>>,
-) -> PyResult<Option<Bound<'py, PyBytes>>> {
+    ss_dict: Option<&Bound<'py, PyAny>>,
+    ss_list: Option<&Bound<'py, PyAny>>,
+    sst_uniq: Option<&Bound<'py, PyAny>>,
+    sst_all: Option<&Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
     let row_idx = u32_mask(row_idx)?;
     let none = py.None().into_bound(py);
-    let bytes = encode_row(
+    if ss_dict.is_none() && ss_list.is_none() {
+        let bytes = encode_row(
+            row,
+            &mut Strings::Inline(None),
+            row_idx,
+            style_ids.unwrap_or(&none),
+            fmt_xf.unwrap_or(&none),
+            row_header.unwrap_or(&none),
+            cell_hook.unwrap_or(&none),
+        )?;
+        return Ok(match bytes {
+            Some(bytes) => PyBytes::new(py, &bytes).into_any(),
+            None => py.None().into_bound(py),
+        });
+    }
+    let (Some(ss_dict), Some(ss_list)) = (ss_dict, ss_list) else {
+        return Err(PyTypeError::new_err(
+            "ss_dict and ss_list must be given together",
+        ));
+    };
+    let uniq = match sst_uniq {
+        Some(value) => u32_mask(value)?,
+        None => 0,
+    };
+    let all = match sst_all {
+        Some(value) => u32_mask(value)?,
+        None => 0,
+    };
+    let dict = ss_dict
+        .cast::<PyDict>()
+        .map_err(|_| PyTypeError::new_err("ss_dict must be a dict"))?;
+    let list = ss_list
+        .cast::<PyList>()
+        .map_err(|_| PyTypeError::new_err("ss_list must be a list"))?;
+    let list_before = list.len();
+    let mut strings = Strings::Inline(Some(Sst {
+        dict,
+        list,
+        uniq,
+        all,
+    }));
+    let result = encode_row(
         row,
-        &mut Strings::Inline,
+        &mut strings,
         row_idx,
         style_ids.unwrap_or(&none),
         fmt_xf.unwrap_or(&none),
         row_header.unwrap_or(&none),
         cell_hook.unwrap_or(&none),
-    )?;
-    Ok(bytes.map(|b| PyBytes::new(py, &b)))
+    );
+    let Strings::Inline(Some(sst)) = strings else {
+        return Err(PyRuntimeError::new_err("the inline encoder lost its table"));
+    };
+    match result {
+        Ok(Some(bytes)) => Ok((PyBytes::new(py, &bytes), sst.uniq, sst.all)
+            .into_pyobject(py)?
+            .into_any()),
+        other => {
+            rollback(sst.dict, sst.list, list_before);
+            other.map(|_| py.None().into_bound(py))
+        }
+    }
 }
 
 #[cfg(test)]

@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `supports_edit=False` and the specific reason, as in XLSX, instead of being
   silently rewritten (the SXDI show-as fields were reset to zero on save);
   `Workbook.editability_report()` lists it. Untouched, its part is preserved.
+- XLSB rows with rich-text cells stay in the native row encoder also with
+  `use_shared_strings=False` (the rich cells are shared strings, as before;
+  the written package is byte-identical), closing the last known native-write
+  gap. With 20,000 rich-text rows the inline write takes 0.27 s against
+  0.48 s on the Python path (Windows, Python 3.14, one run each).
 
 ### Internal
 

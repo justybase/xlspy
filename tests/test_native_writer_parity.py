@@ -352,7 +352,8 @@ def _rich_rows():
 
 
 @pytest.mark.parametrize("styled", [False, True])
-def test_xlsb_rich_text_is_written_natively_as_python_writes_it(tmp_path, monkeypatch, styled):
+@pytest.mark.parametrize("shared", [True, False])
+def test_xlsb_rich_text_is_written_natively_as_python_writes_it(tmp_path, monkeypatch, styled, shared):
     rows = _rich_rows()
     styles = {"A:ZZ": Style(font=Font(italic=True))} if styled else {}
     packages, python_rows = [], []
@@ -361,6 +362,7 @@ def test_xlsb_rich_text_is_written_natively_as_python_writes_it(tmp_path, monkey
             if not native:
                 none = lambda *args, **kwargs: None
                 patch.setattr(_xlsb_writer_bin, "encode_xlsb_row", none)
+                patch.setattr(_xlsb_writer_bin, "encode_xlsb_row_inline", none)
             calls = []
             original = _xlsb_writer_bin._XlsbBinMixin._write_python_row
 
@@ -370,7 +372,7 @@ def test_xlsb_rich_text_is_written_natively_as_python_writes_it(tmp_path, monkey
 
             patch.setattr(_xlsb_writer_bin._XlsbBinMixin, "_write_python_row", counted)
             path = tmp_path / f"{native}.xlsb"
-            with XlsbWriter(path) as book:
+            with XlsbWriter(path, use_shared_strings=shared) as book:
                 book.add_sheet("S")
                 book.write_sheet(rows, styles=styles)
             packages.append(_package(path))

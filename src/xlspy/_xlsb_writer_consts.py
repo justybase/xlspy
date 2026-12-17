@@ -89,9 +89,9 @@ _BRT_FRT_BEGIN = 0xC00
 _ACUID_NAMESPACE = uuid.UUID("6f1c2a52-7b1e-4f0b-9a7e-58a3c1d0b6e4")
 # Active-pane identifiers for BrtPane/BrtSel ([MS-XLSB] 2.5.108 Pnn).
 _PANE_ACTIVE = {"bottomRight": 0, "topRight": 1, "bottomLeft": 2, "topLeft": 3}
-# The native row encoder hands rows with rich text to the Python encoder, which
-# writes them as rich shared strings (see _write_rich_str). Hyperlinks are
-# written as BrtHLink records (see _hlink_payload).
+# Rich text is written as rich shared strings (see _write_rich_str), also with
+# inline strings; the native encoder takes those cells through its cell hook.
+# Hyperlinks are written as BrtHLink records (see _hlink_payload).
 _MAX_STR_RUNS = 32767
 
 
