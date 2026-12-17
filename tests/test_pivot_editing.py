@@ -881,6 +881,48 @@ def test_unsupported_pivot_is_preserved_and_edit_refused(tmp_path):
         workbook.close()
 
 
+@pytest.mark.parametrize(
+    "part, old, new, needle",
+    [
+        (
+            "xl/pivotCache/pivotCacheDefinition1.xml",
+            b'<cacheField name="Region" numFmtId="0">',
+            b'<cacheField name="Region" numFmtId="0"><fieldGroup base="0"/>',
+            "grouped cache fields are not editable",
+        ),
+        (
+            "xl/pivotTables/pivotTable1.xml",
+            b'<pivotField axis="axisRow" showAll="0">',
+            b'<pivotField axis="axisRow" showAll="0"><fieldGroup base="0"/>',
+            "grouped pivot fields are not editable",
+        ),
+    ],
+)
+def test_grouped_xlsx_pivot_fields_are_read_only(tmp_path, part, old, new, needle):
+    path = make_pivot_book(tmp_path / "book.xlsx")
+    buffer = io.BytesIO(path.read_bytes())
+    out = io.BytesIO()
+    with zipfile.ZipFile(buffer) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == part:
+                assert old in data
+                data = data.replace(old, new, 1)
+            target.writestr(item, data)
+    path.write_bytes(out.getvalue())
+
+    workbook = load_workbook(path)
+    try:
+        pivot = workbook["Data"].pivots[0]
+        assert pivot.supports_edit is False
+        assert needle in (pivot.unsupported_reason or "")
+        pivot.data_fields[0].function = "average"
+        with pytest.raises(UnsupportedFeatureError, match="cannot be edited"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+
+
 def _mutate_xlsb_pivot_data_field(path, *, offset, fmt, value):
     """Rewrite the pivotTable1.bin part with one SXDI DWORD replaced."""
     import struct
@@ -950,3 +992,48 @@ def test_unsupported_xlsb_pivot_is_preserved_and_edit_refused(tmp_path, offset, 
     finally:
         workbook.close()
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "fixture, fields, needle",
+    [
+        ("calculated-field.xlsb", ["Sales", "Profit"], "calculated cache fields are not editable"),
+        ("grouped-field.xlsb", ["Sales"], "grouped cache fields are not editable"),
+    ],
+)
+def test_excel_xlsb_pivots_with_unsupported_cache_fields_are_read_only(tmp_path, fixture, fields, needle):
+    # Excel-authored (tools/capture_xlsb.py --pivots pivot_calculated_field
+    # pivot_grouped_field): the calculated cache field carries fLoadFmla and a
+    # formula after its name; grouped fields carry BrtBeginPCDFGroup records.
+    path = tmp_path / fixture
+    path.write_bytes(_fixture(fixture).read_bytes())
+    parts = pivot_parts(path)
+    with zipfile.ZipFile(path) as archive:
+        before = {name: archive.read(name) for name in parts}
+
+    workbook = load_workbook(path)
+    try:
+        pivot = next(p for ws in workbook.worksheets if ws.pivots for p in ws.pivots)
+        assert [entry.field for entry in pivot.data_fields] == fields
+        assert pivot.supports_edit is False
+        assert needle in (pivot.unsupported_reason or "")
+        issues = workbook.editability_report()
+        assert [issue.code for issue in issues] == ["preserved.pivot"]
+        assert needle in issues[0].message
+        workbook["Data"]["F1"] = "note"
+        workbook.save(path)
+    finally:
+        workbook.close()
+    with zipfile.ZipFile(path) as archive:
+        assert {name: archive.read(name) for name in parts} == before
+
+    before_bytes = path.read_bytes()
+    workbook = load_workbook(path)
+    try:
+        pivot = next(p for ws in workbook.worksheets if ws.pivots for p in ws.pivots)
+        pivot.data_fields[0].function = "average"
+        with pytest.raises(UnsupportedFeatureError, match="cannot be edited"):
+            workbook.save(path)
+    finally:
+        workbook.close()
+    assert path.read_bytes() == before_bytes

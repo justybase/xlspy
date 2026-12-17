@@ -45,8 +45,16 @@ _FIELD, _END_FIELD = 0xB7, 0xB8
 _SOURCE, _END_SOURCE = 0xB9, 0xBA
 _SOURCE_RANGE, _END_SOURCE_RANGE = 0xBB, 0xBC
 _FIELD_ITEMS, _END_FIELD_ITEMS = 0xBD, 0xBE
-_ITEM_MISSING, _ITEM_NUMBER, _ITEM_BOOLEAN, _ITEM_ERROR, _ITEM_STRING = 0x14, 0x15, 0x16, 0x17, 0x18
+_FIELD_GROUP = 0xDB  # BrtBeginPCDFGroup: grouping metadata inside a cache field
+_ITEM_MISSING, _ITEM_NUMBER, _ITEM_BOOLEAN, _ITEM_ERROR, _ITEM_STRING, _ITEM_DATE = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
+_ITEM_RECORD_IDS = frozenset((_ITEM_MISSING, _ITEM_NUMBER, _ITEM_BOOLEAN, _ITEM_ERROR, _ITEM_STRING, _ITEM_DATE))
 _ERR_NUM = 0x24  # the BIFF error code Excel maps a non-finite number to (#NUM!)
+
+# BrtBeginPCDField flags: fLoadFmla (bit G, the low bit of the second byte)
+# marks a calculated cache field, whose formula follows the field name.
+_FIELD_LOAD_FORMULA = 0x01
+_CALCULATED_CACHE_FIELD = "calculated cache fields are not editable"
+_GROUPED_CACHE_FIELD = "grouped cache fields are not editable"
 
 # Pivot table records.
 _VIEW, _END_VIEW = 0x118, 0x13B
@@ -140,7 +148,6 @@ _BASE, _NON_DATE, _STRING, _BLANK_FLAG = 0x0400, 0x0002, 0x0008, 0x0010
 _SEMI_MIXED, _MIXED, _NUMBER, _INTEGER = 0x0001, 0x0020, 0x0140, 0x0080
 _DATE_FLAG, _RANGE_FLAG = 0x0004, 0x0100
 _DATE_FLAGS = 0x0504  # a field holding only dates (BrtPCDItemDate items follow)
-_ITEM_DATE = 0x19
 
 
 def _uid(kind: str, number: int, name: str) -> bytes:
@@ -454,14 +461,37 @@ def _trailing_pair(payload: bytes) -> tuple[int, str, str] | None:
     return best
 
 
-def decode_pivot_cache(
+def _shared_item_value(record_id: int, payload: bytes) -> Any:
+    """One value in a cache field's shared items, or None for a blank/unknown item."""
+    if record_id == _ITEM_STRING:
+        value = _wide_at(payload, 0)
+        return value[0] if value else ""
+    if record_id == _ITEM_NUMBER and len(payload) >= 8:
+        return struct.unpack_from("<d", payload, 0)[0]
+    if record_id == _ITEM_BOOLEAN:
+        return bool(payload and payload[0])
+    if record_id == _ITEM_ERROR:
+        return float("nan")
+    if record_id == _ITEM_DATE and len(payload) >= 8:
+        year, month, day, hour, minute, second = struct.unpack_from("<HHBBBB", payload, 0)
+        try:
+            stamp = datetime(year, month, day, hour, minute, second)
+        except ValueError:
+            return None
+        return stamp.date() if stamp.time() == datetime.min.time() else stamp
+    return None
+
+
+def decode_pivot_cache_details(
     data: bytes,
-) -> tuple[list[str], str | None, str | None, str | None, dict[int, tuple[Any, ...]]]:
-    """Field names, source and shared items of a cache definition part."""
+) -> tuple[list[str], str | None, str | None, str | None, dict[int, tuple[Any, ...]], list[str]]:
+    """Field names, source, shared items and edit refusal reasons of a cache definition part."""
     names: list[str] = []
     shared: dict[int, list[Any]] = {}
+    reasons: list[str] = []
     source_name = source_sheet = source_ref = None
     current_field: int | None = None
+    in_field = False
     for record, payload in records(data):
         if record.record_id == _SOURCE_RANGE:
             parsed = _wide_at(payload, 3)
@@ -472,46 +502,37 @@ def decode_pivot_cache(
                 if pair is not None:
                     source_sheet, source_ref = pair[1], pair[2]
         elif record.record_id == _FIELD:
+            in_field = True
             parsed = _wide_at(payload, 20)
-            if parsed is not None and parsed[1] == len(payload):
+            if parsed is not None:
                 names.append(parsed[0])
             else:
                 pair = _trailing_pair(payload)
                 names.append(pair[2] if pair is not None else "")
+            if len(payload) >= 2 and payload[1] & _FIELD_LOAD_FORMULA:
+                reasons.append(_CALCULATED_CACHE_FIELD)
             current_field = len(names) - 1
+        elif record.record_id == _END_FIELD:
+            in_field = False
+            current_field = None
+        elif record.record_id == _FIELD_GROUP and in_field:
+            reasons.append(_GROUPED_CACHE_FIELD)
         elif record.record_id == _FIELD_ITEMS:
             if current_field is not None:
                 shared[current_field] = []
         elif record.record_id == _END_FIELD_ITEMS:
             current_field = None
-        elif current_field is not None and record.record_id in (
-            _ITEM_STRING,
-            _ITEM_NUMBER,
-            _ITEM_MISSING,
-            _ITEM_DATE,
-            _ITEM_BOOLEAN,
-            _ITEM_ERROR,
-        ):
-            if record.record_id == _ITEM_STRING:
-                value = _wide_at(payload, 0)
-                shared[current_field].append(value[0] if value else "")
-            elif record.record_id == _ITEM_NUMBER and len(payload) >= 8:
-                shared[current_field].append(struct.unpack_from("<d", payload, 0)[0])
-            elif record.record_id == _ITEM_BOOLEAN:
-                shared[current_field].append(bool(payload and payload[0]))
-            elif record.record_id == _ITEM_ERROR:
-                shared[current_field].append(float("nan"))
-            elif record.record_id == _ITEM_DATE and len(payload) >= 8:
-                year, month, day, hour, minute, second = struct.unpack_from("<HHBBBB", payload, 0)
-                try:
-                    stamp = datetime(year, month, day, hour, minute, second)
-                except ValueError:
-                    shared[current_field].append(None)
-                else:
-                    shared[current_field].append(stamp.date() if stamp.time() == datetime.min.time() else stamp)
-            else:
-                shared[current_field].append(None)
-    return names, source_name, source_sheet, source_ref, {i: tuple(v) for i, v in shared.items()}
+        elif current_field is not None and record.record_id in _ITEM_RECORD_IDS:
+            shared[current_field].append(_shared_item_value(record.record_id, payload))
+    return names, source_name, source_sheet, source_ref, {i: tuple(v) for i, v in shared.items()}, reasons
+
+
+def decode_pivot_cache(
+    data: bytes,
+) -> tuple[list[str], str | None, str | None, str | None, dict[int, tuple[Any, ...]]]:
+    """Field names, source and shared items of a cache definition part."""
+    names, source_name, source_sheet, source_ref, shared, _reasons = decode_pivot_cache_details(data)
+    return names, source_name, source_sheet, source_ref, shared
 
 
 def pivot_cache_source_table(data: bytes) -> str | None:

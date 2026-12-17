@@ -16,7 +16,7 @@ from typing import Any, cast
 from ._metadata import local_name as _local
 from ._safe_xml import fromstring as safe_fromstring
 from ._xlsb_metadata import read_wide, records
-from ._xlsb_pivots import decode_pivot_cache, decode_pivot_table
+from ._xlsb_pivots import decode_pivot_cache_details, decode_pivot_table
 from .comments import rels_path, resolve_part
 from .pivots import SUPPORTED_PIVOT_FUNCTIONS, _SUBTOTAL_FUNCTIONS, LoadedPivotField, LoadedPivotTable
 from .slicers import LoadedPivotSlicer, LoadedTimeline
@@ -371,17 +371,18 @@ def read_pivots_xlsb(package: Any, sheet: Any, sheet_path: str, formats: dict[in
         source_name = source_sheet = source_ref = None
         records_part = None
         shared_items: dict[int, tuple[Any, ...]] = {}
+        reasons: list[str] = []
         if cache_part and package.has(cache_part):
-            field_names, source_name, source_sheet, source_ref, shared_items = decode_pivot_cache(
-                package.get(cache_part)
+            field_names, source_name, source_sheet, source_ref, shared_items, cache_reasons = (
+                decode_pivot_cache_details(package.get(cache_part))
             )
+            reasons.extend(cache_reasons)
             records_part = _rel_target(package, cache_part, "pivotCacheRecords")
         facts = decode_pivot_table(package.get(part))
 
         row_fields = facts["row_fields"] or [i for i, axis in enumerate(facts["vd_axes"]) if axis & 0x01]
         col_fields = facts["col_fields"] or [i for i, axis in enumerate(facts["vd_axes"]) if axis & 0x02]
         data_fields: list[LoadedPivotField] = []
-        reasons: list[str] = []
         for column, function, caption, numfmt, settings in facts["data_fields"]:
             fmt_id = int(numfmt) if numfmt else None
             field_name = field_names[column] if 0 <= column < len(field_names) else str(column)

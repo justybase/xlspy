@@ -286,9 +286,37 @@ _DATE_TEXT_ROWS = [
     ("South", _datetime.date(2024, 1, 3), 30),
 ]
 
+_PIVOT_DATE_ROWS = [
+    ("Region", "Date", "Sales"),
+    ("North", _datetime.datetime(2024, 1, 5), 1200),
+    ("North", _datetime.datetime(2024, 1, 20), 800),
+    ("South", _datetime.datetime(2024, 2, 3), 1500),
+    ("South", _datetime.datetime(2024, 2, 18), 700),
+    ("East", _datetime.datetime(2024, 3, 8), 900),
+    ("East", _datetime.datetime(2024, 3, 22), 1100),
+    ("North", _datetime.datetime(2024, 4, 2), 1300),
+    ("South", _datetime.datetime(2024, 4, 19), 1600),
+]
+
+
+def _add_calculated_field(pivot):
+    pivot.CalculatedFields().Add("Profit", "=Sales*2", False)
+    target = pivot.PivotFields("Profit")
+    target.Orientation = XL_DATA
+    target.Function = XL_SUM
+
+
+def _group_by_date(pivot):
+    pivot.PivotFields("Date").AutoGroup()
+
+
 PIVOT_VARIANTS = {
     "pivot_base": _pivot_variant(),
     "pivot_two_row_fields": _pivot_variant(rows=("Region", "Product")),
+    "pivot_calculated_field": _pivot_variant(edit=_add_calculated_field),
+    "pivot_grouped_field": _pivot_variant(
+        rows=("Date",), values=(("Sales", XL_SUM),), table_rows=_PIVOT_DATE_ROWS, edit=_group_by_date
+    ),
     "pivot_two_col_fields": _pivot_variant(columns=("Quarter", "Product")),
     "pivot_two_row_two_values": _pivot_variant(
         rows=("Region", "Product"), values=(("Sales", XL_SUM), ("Units", XL_SUM))

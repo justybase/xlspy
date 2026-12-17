@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A loaded XLSB pivot with calculated cache fields (`fLoadFmla` and the field's
+  formula) or grouped cache fields (`BrtBeginPCDFGroup`) now loads with
+  `supports_edit=False` and the same specific reason as in XLSX instead of
+  being editable; `Workbook.editability_report()` lists it, edits are refused
+  before writing and an untouched pivot part is preserved. The name of a
+  calculated cache field is also read when its formula follows the name.
+
 ## [1.4.0] - 2026-12-17
 
 ### Added
