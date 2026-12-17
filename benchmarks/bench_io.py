@@ -437,6 +437,7 @@ def run_case(case, path, count, cols):
     if result is not None:
         result["peak_rss_delta_mb"] = max(peak_rss_mb() - case_baseline, 0.0)
         return result
+    result = {}
     if case in ("write_xlsx", "write_xlsb"):
         result["seconds"] = _write(path, case[6:], count, cols)
         result["size_mb"] = os.path.getsize(path) / 1048576

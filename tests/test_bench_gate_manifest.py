@@ -25,6 +25,21 @@ def test_gate_cases_exist_in_bench_io() -> None:
     assert len(gate.DEFAULT_CASES) >= 10
 
 
+def test_legacy_cases_report_timing(tmp_path) -> None:
+    bench_io = _load("bench_io")
+    cases = (
+        ("write_xlsx", ".xlsx"),
+        ("write_xlsb", ".xlsb"),
+        ("read_xlsx", ".xlsx"),
+        ("load_xlsb", ".xlsb"),
+        ("save_loaded_xlsx_styled", ".xlsx"),
+    )
+    for case, suffix in cases:
+        result = bench_io.run_case(case, str(tmp_path / f"{case}{suffix}"), 20, 2)
+        assert "seconds" in result, case
+        assert "peak_rss_delta_mb" in result, case
+
+
 def test_required_native_names_exist_in_stub() -> None:
     import ast
 

@@ -278,6 +278,7 @@ def _scan_rows(
     row_pattern = _xlsx_read._ROW
     chunk_size = _xlsx_read._CHUNK
     policy = _xlsx_read._FallbackRows(consecutive=_xlsx_read.FALLBACK_MODEL_CONSECUTIVE_LIMIT)
+    tail: str = ""
     while True:
         chunk = stream.read(chunk_size)
         text += decoder.decode(chunk, not chunk)

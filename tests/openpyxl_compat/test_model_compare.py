@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 
 from ._util import (
     gap_xfail,
@@ -539,6 +540,8 @@ def test_charts(manifest):
 
 
 def test_images(manifest):
+    # openpyxl drops images when Pillow is missing, so there is nothing to compare.
+    pytest.importorskip("PIL")
     xwb, owb = _pair("images.xlsx")
     try:
         xfail_mismatch("C7", "image count", len(list(xwb["Images"].images)), len(owb["Images"]._images))

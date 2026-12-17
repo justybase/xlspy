@@ -6,6 +6,8 @@ checks that text -> PtgList -> text keeps the text and that a second pass keeps 
 same token bytes.
 """
 
+import re
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -20,7 +22,15 @@ from xlspy._xlsb_formulas import (
 
 SMOKE = settings(max_examples=150, deadline=None, derandomize=True)
 
-_TABLE = st.from_regex(r"[A-Za-z_][A-Za-z0-9_.]{0,7}", fullmatch=True)
+
+def _is_table_name(name: str) -> bool:
+    """Excel forbids table names that read as a cell reference or a boolean."""
+    if name.upper() in {"TRUE", "FALSE"}:
+        return False
+    return re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]*", name) is None
+
+
+_TABLE = st.from_regex(r"[A-Za-z_][A-Za-z0-9_.]{0,7}", fullmatch=True).filter(_is_table_name)
 _COLUMN = st.text(st.characters(blacklist_categories=("Cs", "Cc")), min_size=1, max_size=6)
 _COLUMNS = st.lists(_COLUMN, min_size=1, max_size=4, unique_by=str.casefold)
 
