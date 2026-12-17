@@ -64,6 +64,13 @@ def _scenarios():
     money = Style(number_format="#,##0.00")
     zebra = Style(pattern=PatternFill(fill_type="solid", start_color="DDEBF7"))
 
+    return {
+        **_sheet_scenarios(header, bold, boxed, centered, money, zebra, Group, Style),
+        **_special_scenarios(header),
+    }
+
+
+def _sheet_scenarios(header, bold, boxed, centered, money, zebra, Group, Style):
     def plain(n):
         return "sheet", (_rows(n), {})
 
@@ -138,7 +145,25 @@ def _scenarios():
                 styles[f"{_letter(c)}{r + 1}"] = palette[(r * COLS + c) % len(palette)]
         return "sheet", (_rows(n), {"styles": styles})
 
+    return {
+        "plain": plain,
+        "header": header_only,
+        "column_range": column_range,
+        "overlapping": overlapping,
+        "fmt_tuples": fmt_tuples,
+        "fmt_and_range": fmt_and_range,
+        "per_cell": per_cell,
+        "per_cell_tuples": per_cell_tuples,
+        "column_open": column_open,
+        "zebra_rows": zebra_rows,
+        "range_heights": range_heights,
+        "heatmap": heatmap,
+    }
+
+
+def _special_scenarios(header):
     def workbook_cells(n):
+        from xlspy import Font
         from xlspy.workbook import Workbook
 
         wb = Workbook()
@@ -161,18 +186,6 @@ def _scenarios():
         return "dataframe", (df, {"formats": {"c1": "#,##0", "c2": "#,##0.00"}, "header_style": header})
 
     return {
-        "plain": plain,
-        "header": header_only,
-        "column_range": column_range,
-        "overlapping": overlapping,
-        "fmt_tuples": fmt_tuples,
-        "fmt_and_range": fmt_and_range,
-        "per_cell": per_cell,
-        "per_cell_tuples": per_cell_tuples,
-        "column_open": column_open,
-        "zebra_rows": zebra_rows,
-        "range_heights": range_heights,
-        "heatmap": heatmap,
         "workbook_cells": workbook_cells,
         "dataframe_formats": dataframe_formats,
     }

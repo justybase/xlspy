@@ -194,6 +194,52 @@ def _range_label(payload: bytes) -> tuple[str, int, int]:
     return f"{column_label(c1)}{r1 + 1}:{column_label(c2)}{r2 + 1}", r2, c2
 
 
+def _read_sort_record(
+    sheet: Worksheet, sort_state: SortState | None, record_id: int, payload: bytes
+) -> SortState | None:
+    """Apply a BrtBeginSortState/BrtBeginSortCond record; return the sort state."""
+    if record_id == 0x212 and len(payload) >= 18:
+        flags, _r1, _r2, _c1, _c2 = struct.unpack_from("<HIIII", payload)
+        sort_state = SortState(
+            ref=_range_label(payload[2:18])[0],
+            columnSort=bool(flags & 0x01) or None,
+            caseSensitive=bool(flags & 0x02) or None,
+            sortMethod="stroke" if flags & 0x04 else None,
+        )
+        sheet._auto_filter.sortState = sort_state
+        return sort_state
+    # 0x480 is BrtBeginSortCond14: the same layout, with a CFFlag14 for
+    # extra icon sets. Both are read with their icon details.
+    if record_id in (0x214, 0x480) and sort_state is not None and len(payload) >= 30:
+        flags, _r1, _r2, _c1, _c2, first, _second = struct.unpack_from("<HIIIIII", payload)
+        sort_on = (flags >> 1) & 0x0F
+        icon_set = icon_id = None
+        if sort_on == 3:
+            # CFFlag (0x214) and CFFlag14 (0x480) share the old codes;
+            # 0x480 adds 0x11-0x13. Unknown codes keep a stable fallback.
+            names = {
+                **_ICON_SET_NAMES,
+                **{code: name for name, code in EXTRA_ICON_SET_CODES.items()},
+            }
+            # 0xFFFFFFFF means no icon set.
+            if first != 0xFFFFFFFF:
+                icon_set = names.get(first, f"iconSet{first}")
+                icon_id = int(_second)
+        condition = SortCondition(
+            ref=_range_label(payload[2:18])[0],
+            descending=bool(flags & 0x01) or None,
+            sortBy={0: None, 1: "cellColor", 2: "fontColor", 3: "icon"}.get(sort_on),
+            dxfId=first if sort_on in (1, 2) else None,
+            iconSet=icon_set,
+            iconId=icon_id,
+        )
+        custom_length = struct.unpack_from("<i", payload, 26)[0]
+        if custom_length >= 0 and 30 + 2 * custom_length <= len(payload):
+            condition.customList = payload[30 : 30 + 2 * custom_length].decode("utf-16-le", "replace")
+        sort_state.sortCondition.append(condition)
+    return sort_state
+
+
 def _read_records(
     sheet: Worksheet,
     sheet_path: str,
@@ -243,44 +289,8 @@ def _read_records(
             r1, r2, c1, c2 = struct.unpack_from("<4I", payload)
             if r1 <= r2 < 1048576 and c1 <= c2 < 16384:
                 sheet._auto_filter = AutoFilter(_range_label(payload)[0])
-        elif record_id == 0x212 and len(payload) >= 18:
-            flags, _r1, _r2, _c1, _c2 = struct.unpack_from("<HIIII", payload)
-            sort_state = SortState(
-                ref=_range_label(payload[2:18])[0],
-                columnSort=bool(flags & 0x01) or None,
-                caseSensitive=bool(flags & 0x02) or None,
-                sortMethod="stroke" if flags & 0x04 else None,
-            )
-            sheet._auto_filter.sortState = sort_state
-        # 0x480 is BrtBeginSortCond14: the same layout, with a CFFlag14 for
-        # extra icon sets. Both are read with their icon details.
-        elif record_id in (0x214, 0x480) and sort_state is not None and len(payload) >= 30:
-            flags, _r1, _r2, _c1, _c2, first, _second = struct.unpack_from("<HIIIIII", payload)
-            sort_on = (flags >> 1) & 0x0F
-            icon_set = icon_id = None
-            if sort_on == 3:
-                # CFFlag (0x214) and CFFlag14 (0x480) share the old codes;
-                # 0x480 adds 0x11-0x13. Unknown codes keep a stable fallback.
-                names = {
-                    **_ICON_SET_NAMES,
-                    **{code: name for name, code in EXTRA_ICON_SET_CODES.items()},
-                }
-                # 0xFFFFFFFF means no icon set.
-                if first != 0xFFFFFFFF:
-                    icon_set = names.get(first, f"iconSet{first}")
-                    icon_id = int(_second)
-            condition = SortCondition(
-                ref=_range_label(payload[2:18])[0],
-                descending=bool(flags & 0x01) or None,
-                sortBy={0: None, 1: "cellColor", 2: "fontColor", 3: "icon"}.get(sort_on),
-                dxfId=first if sort_on in (1, 2) else None,
-                iconSet=icon_set,
-                iconId=icon_id,
-            )
-            custom_length = struct.unpack_from("<i", payload, 26)[0]
-            if custom_length >= 0 and 30 + 2 * custom_length <= len(payload):
-                condition.customList = payload[30 : 30 + 2 * custom_length].decode("utf-16-le", "replace")
-            sort_state.sortCondition.append(condition)
+        elif record_id == 0x212 or record_id in (0x214, 0x480):
+            sort_state = _read_sort_record(sheet, sort_state, record_id, payload)
         elif record_id in FILTER_RECORDS:
             read_filter_record(sheet._auto_filter, record_id, payload)
         elif record_id == 0x1EE and len(payload) >= 16:  # BrtHLink

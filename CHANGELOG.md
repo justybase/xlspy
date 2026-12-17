@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the written package is byte-identical), closing the last known native-write
   gap. With 20,000 rich-text rows the inline write takes 0.27 s against
   0.48 s on the Python path (Windows, Python 3.14, one run each).
+- Saving a loaded XLSB workbook after renaming a table on a sheet that also
+  holds a pivot table no longer replaces the sheet part with a pivot cache
+  part (the table sync reused the sheet-data variable for cache data), which
+  silently dropped the sheet's cells.
 
 ### Internal
 

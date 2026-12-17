@@ -57,6 +57,14 @@ def test_rename_table_updates_pivot_cache_source(tmp_path):
     finally:
         workbook.close()
     assert _pivot_source(out) == ("Renamed", ["Renamed"])
+    # The sheet part itself is rebuilt from the sheet data, not from a pivot
+    # cache part that happened to be read along the way.
+    reloaded = load_workbook(out)
+    try:
+        assert reloaded["Data"]["A1"].value == "Region"
+        assert reloaded["Data"]["C2"].value == 10
+    finally:
+        reloaded.close()
 
 
 def test_remove_unrelated_table_keeps_pivot(tmp_path):

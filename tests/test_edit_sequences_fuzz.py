@@ -318,6 +318,13 @@ def _model_edit(rng: random.Random, wb, sheets, ext):
     )[0]
     ref = _ref(rng)
     hidden = {r for merge in sheet.merges for r in _inside(merge) if r != merge.split(":")[0]}
+    if kind in ("merge", "unmerge", "append"):
+        _model_structure_edit(rng, ws, sheet, kind, hidden)
+    else:
+        _model_cell_edit(rng, ws, sheet, kind, ref, hidden)
+
+
+def _model_cell_edit(rng: random.Random, ws, sheet, kind, ref, hidden):
     if kind == "value":
         value = rng.choice([*VALUES, None])
         if ref in hidden:
@@ -348,7 +355,10 @@ def _model_edit(rng: random.Random, wb, sheets, ext):
         if ref not in hidden:
             ws[ref].hyperlink = None
             sheet.links.pop(ref, None)
-    elif kind == "merge":
+
+
+def _model_structure_edit(rng: random.Random, ws, sheet, kind, hidden):
+    if kind == "merge":
         merge = rng.choice(MERGES)
         if any(_inside(merge) & _inside(other) for other in sheet.merges):
             return

@@ -129,7 +129,8 @@ pub fn le_u32(data: &[u8], pos: usize) -> Option<u32> {
 #[inline]
 pub fn le_f64(data: &[u8], pos: usize) -> f64 {
     match pos.checked_add(8).and_then(|end| data.get(pos..end)) {
-        Some(b) => f64::from_le_bytes(b.try_into().unwrap()),
+        // The slice has exactly 8 bytes, so the conversion cannot fail.
+        Some(b) => b.try_into().map(f64::from_le_bytes).unwrap_or(0.0),
         None => 0.0,
     }
 }

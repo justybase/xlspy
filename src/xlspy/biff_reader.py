@@ -231,34 +231,21 @@ class BiffReader:
 
         return True
 
-    def read_worksheet(self) -> Any:
-        ok, record_id, buffer = self._read_record()
-        if not ok:
-            return False
+    def _read_row_record(self, buffer: bytes) -> None:
+        if len(buffer) >= 4:
+            self.row_index = self._get_int32(buffer, 0)
+            # A row past Excel's last would be padded with billions of
+            # empty rows by the readers, so the record is corrupt.
+            if not -1 <= self.row_index <= MAX_ROW_INDEX:
+                raise InvalidFileError(
+                    f"XLSB row record has row index {self.row_index & 0xFFFFFFFF}, past the last row ({MAX_ROW_INDEX})"
+                )
+        else:
+            self.row_index = -1
 
-        self.read_cell = False
-        self.column_num = -1
-        self.record_id = record_id
-
-        # BrtEndSheetData ends the cells: records after it are not cells of
-        # the sheet (the native reader and load_workbook stop there too).
-        if record_id == self._endSheetData:
-            return False
-        if record_id == self._row:
-            if len(buffer) >= 4:
-                self.row_index = self._get_int32(buffer, 0)
-                # A row past Excel's last would be padded with billions of
-                # empty rows by the readers, so the record is corrupt.
-                if not -1 <= self.row_index <= MAX_ROW_INDEX:
-                    raise InvalidFileError(
-                        f"XLSB row record has row index {self.row_index & 0xFFFFFFFF}, "
-                        f"past the last row ({MAX_ROW_INDEX})"
-                    )
-            else:
-                self.row_index = -1
-        elif len(buffer) < 8:
-            pass
-        elif record_id == self._blank:
+    def _read_value_cell(self, record_id: int, buffer: bytes) -> None:
+        """Fill the value fields for a cell record of at least 8 bytes."""
+        if record_id == self._blank:
             self.read_cell = True
             self.cell_type = CellType.nullValue
         elif record_id in (self._boolError, self._formulaError):
@@ -297,6 +284,24 @@ class BiffReader:
                 self.int_value = self._get_dword(buffer, 8)
                 self.read_cell = True
                 self.cell_type = CellType.sharedString
+
+    def read_worksheet(self) -> Any:
+        ok, record_id, buffer = self._read_record()
+        if not ok:
+            return False
+
+        self.read_cell = False
+        self.column_num = -1
+        self.record_id = record_id
+
+        # BrtEndSheetData ends the cells: records after it are not cells of
+        # the sheet (the native reader and load_workbook stop there too).
+        if record_id == self._endSheetData:
+            return False
+        if record_id == self._row:
+            self._read_row_record(buffer)
+        elif len(buffer) >= 8:
+            self._read_value_cell(record_id, buffer)
 
         if self.read_cell:
             self.column_num = self._get_dword(buffer, 0)

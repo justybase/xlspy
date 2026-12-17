@@ -131,8 +131,9 @@ branch = true
 show_missing = true
 skip_covered = true
 # CI combines a native run and an XLSPY_ACCEL=python run. Both together reach
-# 92% branch coverage (2026-11-20, with pandas/polars installed); the floor is
-# two points under that. Only explicit pragma: no cover lines are excluded.
+# 91% branch coverage (measured 2026-12-17, Windows/Python 3.14, with
+# pandas/polars installed); the floor stays one point under that, since the
+# exact figure varies by platform. Only explicit pragma: no cover lines are excluded.
 fail_under = 90
 exclude_lines = [
     "pragma: no cover",
@@ -148,8 +149,8 @@ line-length = 120
 # Correctness checks: syntax errors, undefined names, unused imports and
 # variables, plus rules that report nothing (or were fixed to report nothing).
 # UP keeps the syntax current for Python 3.11 (builtin generics, X | None).
-# B/SIM and C901 are the quality ratchet: new code must keep them clean. The
-# known debt is listed in per-file-ignores or ignored for an explicit reason.
+# B/SIM and C901 are the quality ratchet: all code keeps them clean (the C901
+# per-file exemptions are gone); other rules are ignored for an explicit reason.
 select = [
     "E9", "F63", "F7", "F82", "F401", "F811", "F841",
     "PLE", "PIE", "TRY203", "C4", "RET", "B010", "B023", "UP", "I002",
@@ -190,15 +191,6 @@ required-imports = ["from __future__ import annotations"]
 "tests/test_reader.py" = ["B011", "B017"]
 # Windows environment variable names are case-insensitive; the spelling is the point.
 "tests/test_libreoffice_xlsb.py" = ["SIM112"]
-# Known complexity debt: remove an entry when the listed functions are split.
-"src/xlspy/_xlsb_read.py" = ["C901"]
-"src/xlspy/biff_reader.py" = ["C901"]
-"src/xlspy/pivots.py" = ["C901"]
-"src/xlspy/workbook/_styles.py" = ["C901"]
-"src/xlspy/workbook/_xlsb_reader.py" = ["C901"]
-"src/xlspy/workbook/_xlsb_tables.py" = ["C901"]
-"tests/test_edit_sequences_fuzz.py" = ["C901"]
-"tools/bench_styles.py" = ["C901"]
 
 [tool.mypy]
 python_version = "3.11"

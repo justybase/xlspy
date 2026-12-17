@@ -438,7 +438,7 @@ class XlsxStyleTable:
         self._xf_xml = ['<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>']
         self._rebuild_indexes()
 
-    def _parse(self, root: ET.Element) -> None:
+    def _parse_num_formats(self, root: ET.Element) -> None:
         numfmts = root.find(qname("numFmts"))
         if numfmts is not None:
             for node in numfmts.findall(qname("numFmt")):
@@ -449,11 +449,13 @@ class XlsxStyleTable:
                     self.custom_num_formats.add(num_id)
                     self._next_numfmt_id = max(self._next_numfmt_id, num_id + 1)
 
+    def _parse_dxfs(self, root: ET.Element) -> None:
         dxfs = root.find(qname("dxfs"))
         if dxfs is not None:
             for node in dxfs.findall(qname("dxf")):
                 self.dxfs.append(_read_differential(node))
 
+    def _parse_component_tables(self, root: ET.Element) -> None:
         fonts = root.find(qname("fonts"))
         if fonts is not None:
             for node in fonts.findall(qname("font")):
@@ -498,6 +500,7 @@ class XlsxStyleTable:
             self._border_keys = [None]
             self._border_xml = ["<border><left/><right/><top/><bottom/><diagonal/></border>"]
 
+    def _parse_named_styles(self, root: ET.Element) -> None:
         style_xfs = root.find(qname("cellStyleXfs"))
         if style_xfs is not None:
             for node in style_xfs.findall(qname("xf")):
@@ -526,6 +529,7 @@ class XlsxStyleTable:
                         hidden=node.get("hidden", "0").lower() in {"1", "true"},
                     )
 
+    def _parse_cell_xfs(self, root: ET.Element) -> None:
         xfs = root.find(qname("cellXfs"))
         if xfs is not None:
             for node in xfs.findall(qname("xf")):
@@ -541,6 +545,13 @@ class XlsxStyleTable:
                 )
                 self.xfs.append(xf)
                 self._xf_xml.append(ET.tostring(node, encoding="unicode"))
+
+    def _parse(self, root: ET.Element) -> None:
+        self._parse_num_formats(root)
+        self._parse_dxfs(root)
+        self._parse_component_tables(root)
+        self._parse_named_styles(root)
+        self._parse_cell_xfs(root)
         self._rebuild_indexes()
 
     def _read_style_xf(self, node: Any) -> Style:

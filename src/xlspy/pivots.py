@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import field as _dc_field
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 import math
@@ -602,6 +602,12 @@ def _new_metrics(size: int) -> list[_Metric]:
     return [_Metric() for _ in range(size)]
 
 
+class _PutCell(Protocol):
+    """One rendered pivot cell: position and value, with an optional format."""
+
+    def __call__(self, row: int, column: int, value: Any, fmt: str | None = None) -> None: ...
+
+
 class PivotFeeder:
     """Aggregate the source rows as they stream past, then render the pivot.
 
@@ -760,8 +766,6 @@ class PivotFeeder:
 
     def _render_cells(self, row_display: list[Any], col_display: list[Any]) -> list[tuple[int, int, object]]:
         cells: list[tuple[int, int, object]] = []
-        start_col = self.plan.start_col
-        start_row = self.plan.start_row
 
         def put(row: int, column: int, value: Any, fmt: str | None = None) -> None:
             if value is None:
@@ -770,8 +774,18 @@ class PivotFeeder:
 
         specs = self.pivot.value_specs
         formats = [spec.number_format for spec in specs]
-        count = len(specs)
+        self._render_page_fields(put)
+        if self._col_index is None:
+            self._render_no_column(put, row_display, specs, formats)
+        elif len(specs) == 1:
+            self._render_one_value(put, row_display, col_display, specs, formats)
+        else:
+            self._render_multi_value(put, row_display, col_display, specs, formats)
+        return cells
 
+    def _render_page_fields(self, put: _PutCell) -> None:
+        start_col = self.plan.start_col
+        start_row = self.plan.start_row
         # Page fields sit above the pivot, outside its location range.
         for offset, (field_index, name) in enumerate(
             zip(self._filter_indices, [(self._names or [])[i] for i in self._filter_indices])
@@ -782,49 +796,70 @@ class PivotFeeder:
             put(page_row, start_col, name)
             put(page_row, start_col + 1, "(All)")
 
-        if self._col_index is None:
-            put(start_row, start_col, "Row Labels")
-            for index, spec in enumerate(specs):
-                put(start_row, start_col + 1 + index, spec.caption)
-            for offset, key in enumerate(row_display):
-                row = start_row + 1 + offset
-                put(row, start_col, _label(key))
-                for index, metric in enumerate(self._row_totals[key]):
-                    put(row, start_col + 1 + index, metric.result(specs[index].function), formats[index])
-            grand_row = start_row + 1 + len(row_display)
-            put(grand_row, start_col, "Grand Total")
-            for index, metric in enumerate(self._grand):
-                put(grand_row, start_col + 1 + index, metric.result(specs[index].function), formats[index])
-            return cells
+    def _render_no_column(self, put: _PutCell, row_display: list[Any], specs: Any, formats: list[Any]) -> None:
+        start_col = self.plan.start_col
+        start_row = self.plan.start_row
+        put(start_row, start_col, "Row Labels")
+        for index, spec in enumerate(specs):
+            put(start_row, start_col + 1 + index, spec.caption)
+        for offset, key in enumerate(row_display):
+            row = start_row + 1 + offset
+            put(row, start_col, _label(key))
+            for index, metric in enumerate(self._row_totals[key]):
+                put(row, start_col + 1 + index, metric.result(specs[index].function), formats[index])
+        grand_row = start_row + 1 + len(row_display)
+        put(grand_row, start_col, "Grand Total")
+        for index, metric in enumerate(self._grand):
+            put(grand_row, start_col + 1 + index, metric.result(specs[index].function), formats[index])
 
+    def _render_one_value(
+        self,
+        put: _PutCell,
+        row_display: list[Any],
+        col_display: list[Any],
+        specs: Any,
+        formats: list[Any],
+    ) -> None:
+        start_col = self.plan.start_col
+        start_row = self.plan.start_row
         columns = len(col_display)
-        if count == 1:
-            put(start_row, start_col, specs[0].caption)
-            put(start_row, start_col + 1, "Column Labels")
-            put(start_row + 1, start_col, "Row Labels")
-            for offset, key in enumerate(col_display):
-                put(start_row + 1, start_col + 1 + offset, _label(key))
-            put(start_row + 1, start_col + 1 + columns, "Grand Total")
-            for offset, key in enumerate(row_display):
-                row = start_row + 2 + offset
-                put(row, start_col, _label(key))
-                for column, col_key in enumerate(col_display):
-                    metrics = self._groups.get((key, col_key))
-                    if metrics is not None:
-                        put(row, start_col + 1 + column, metrics[0].result(specs[0].function), formats[0])
-                put(row, start_col + 1 + columns, self._row_totals[key][0].result(specs[0].function), formats[0])
-            grand_row = start_row + 2 + len(row_display)
-            put(grand_row, start_col, "Grand Total")
+        put(start_row, start_col, specs[0].caption)
+        put(start_row, start_col + 1, "Column Labels")
+        put(start_row + 1, start_col, "Row Labels")
+        for offset, key in enumerate(col_display):
+            put(start_row + 1, start_col + 1 + offset, _label(key))
+        put(start_row + 1, start_col + 1 + columns, "Grand Total")
+        for offset, key in enumerate(row_display):
+            row = start_row + 2 + offset
+            put(row, start_col, _label(key))
             for column, col_key in enumerate(col_display):
-                put(
-                    grand_row,
-                    start_col + 1 + column,
-                    self._col_totals[col_key][0].result(specs[0].function),
-                    formats[0],
-                )
-            put(grand_row, start_col + 1 + columns, self._grand[0].result(specs[0].function), formats[0])
-            return cells
+                metrics = self._groups.get((key, col_key))
+                if metrics is not None:
+                    put(row, start_col + 1 + column, metrics[0].result(specs[0].function), formats[0])
+            put(row, start_col + 1 + columns, self._row_totals[key][0].result(specs[0].function), formats[0])
+        grand_row = start_row + 2 + len(row_display)
+        put(grand_row, start_col, "Grand Total")
+        for column, col_key in enumerate(col_display):
+            put(
+                grand_row,
+                start_col + 1 + column,
+                self._col_totals[col_key][0].result(specs[0].function),
+                formats[0],
+            )
+        put(grand_row, start_col + 1 + columns, self._grand[0].result(specs[0].function), formats[0])
 
+    def _render_multi_value(
+        self,
+        put: _PutCell,
+        row_display: list[Any],
+        col_display: list[Any],
+        specs: Any,
+        formats: list[Any],
+    ) -> None:
+        start_col = self.plan.start_col
+        start_row = self.plan.start_row
+        count = len(specs)
+        columns = len(col_display)
         put(start_row, start_col + 1, "Column Labels")
         for column, col_key in enumerate(col_display):
             put(start_row + 1, start_col + 1 + column * count, _label(col_key))
@@ -863,7 +898,6 @@ class PivotFeeder:
                 )
         for index, metric in enumerate(self._grand):
             put(grand_row, total_start + index, metric.result(specs[index].function), formats[index])
-        return cells
 
     def _render_ref(self, row_display: list[Any], col_display: list[Any]) -> str:
         start_col = self.plan.start_col

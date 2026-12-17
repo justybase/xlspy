@@ -117,6 +117,124 @@ def formula_text(
     return decode_formula(formula, context, sheet=sheet_name, origin=(column, row))
 
 
+def _row_record_index(payload: bytes) -> int | None:
+    """The row index of a BrtRowHdr payload, or None when it is too short.
+
+    A row past Excel's last is refused; 0xFFFFFFFF reads as -1 (no row)."""
+    if len(payload) < 4:
+        return None
+    index = struct.unpack_from("<I", payload)[0]
+    if index != 0xFFFFFFFF and index > _MAX_ROW_INDEX:
+        raise InvalidFileError(f"XLSB row record has row index {index}, past the last row ({_MAX_ROW_INDEX})")
+    return -1 if index == 0xFFFFFFFF else index
+
+
+def _cell_column(kind: int, payload: bytes, previous_column: int) -> tuple[int, int, bytes] | None:
+    """``(kind, column, payload)`` for a cell record, or None when too short.
+
+    Records from 0x0C carry no column: the column is the previous one plus
+    one, and the kind drops by 0xB to the explicit-column form."""
+    if kind >= 0xC:
+        if len(payload) < 4:
+            return None
+        column = previous_column + 1
+        return kind - 0xB, column, struct.pack("<I", column) + payload
+    if len(payload) < 8:
+        return None
+    return kind, struct.unpack_from("<I", payload)[0], payload
+
+
+def _formula_context(reader: Any, data_only: bool) -> FormulaContext | None:
+    if data_only:
+        return None
+    return FormulaContext(
+        reader.get_sheet_names(),
+        reader._archive.read("xl/workbook.bin"),
+        reader.read_part,
+        tables=lambda: table_catalog(reader._archive.namelist(), reader.read_part),
+    )
+
+
+class _IndexedRowScan:
+    """The record scan of one `iter_xlsb_indexed_rows` pass, with its state."""
+
+    def __init__(
+        self,
+        reader: Any,
+        sheet_name: str,
+        context: FormulaContext | None,
+        *,
+        data_only: bool,
+        with_styles: bool,
+    ) -> None:
+        self.reader = reader
+        self.sheet_name = sheet_name
+        self.context = context
+        self.data_only = data_only
+        self.with_styles = with_styles
+        self.groups: dict[Any, Any] = {}
+        self.current_row: int | None = None
+        self.cells: list[Any] = []
+        self.previous_column = -1
+
+    def cell_value(self, column: int, value: Any, formula: bytes | None) -> Any:
+        if formula is None or self.data_only:
+            return value
+        if self.context is None or self.current_row is None:
+            return value
+        text = formula_text(formula, self.groups, self.context, self.sheet_name, self.current_row, column)
+        return value if text is None else "=" + text
+
+    def finish(self) -> tuple[int, list[Any]]:
+        if self.current_row is None:
+            raise ValueError("XLSB row end without a row")
+        # Formula groups follow their master cell, so decode at row end.
+        if self.with_styles:
+            return self.current_row + 1, [
+                (column, self.cell_value(column, value, formula), style) for column, value, formula, style in self.cells
+            ]
+        return self.current_row + 1, [
+            (column, self.cell_value(column, value, formula)) for column, value, formula, _style in self.cells
+        ]
+
+    def scan(self, source: Iterable[tuple[int, bytes]]) -> Iterator[tuple[int, list[Any]]]:
+        in_data = False
+        for kind, payload in source:
+            if kind == 0x91:
+                in_data = True
+            elif kind == 0x92:
+                break
+            elif in_data and kind == 0:
+                # A row record too short for its index is ignored: its cells
+                # stay in the row before (as in the native loader).
+                index = _row_record_index(payload)
+                if index is None:
+                    continue
+                if self.current_row is not None and self.current_row >= 0:
+                    yield self.finish()
+                self.current_row = index  # -1: no row, its cells are skipped
+                self.cells = []
+                self.previous_column = -1
+            elif in_data and 1 <= kind <= 0x12:
+                if self.current_row is None or self.current_row < 0:
+                    continue
+                resolved = _cell_column(kind, payload, self.previous_column)
+                if resolved is None:
+                    continue
+                kind, column, payload = resolved
+                if not 0 <= column < 16384:
+                    raise InvalidFileError("XLSB column exceeds Excel limits")
+                self.previous_column = column
+                if kind in _VALUE_CELL_MIN and not _readable_value_cell(kind, payload):
+                    continue
+                value, formula, style = cached_cell(kind, payload, self.reader)
+                self.cells.append((column, value, formula, style))
+            elif in_data and kind in (0x1AA, 0x1AB) and not self.data_only:
+                self.groups.update(formula_groups([(kind, payload)]))
+        if self.current_row is not None and self.current_row >= 0:
+            yield self.finish()
+
+
 def iter_xlsb_indexed_rows(
     reader: Any,
     sheet_name: str,
@@ -133,94 +251,14 @@ def iter_xlsb_indexed_rows(
         path = reader._sheet_part(sheet_name)
         if path is None:
             return  # a chartsheet: no cells
-    context = (
-        FormulaContext(
-            reader.get_sheet_names(),
-            reader._archive.read("xl/workbook.bin"),
-            reader.read_part,
-            tables=lambda: table_catalog(reader._archive.namelist(), reader.read_part),
-        )
-        if not data_only
-        else None
+    scan = _IndexedRowScan(
+        reader, sheet_name, _formula_context(reader, data_only), data_only=data_only, with_styles=with_styles
     )
-    groups: dict[Any, Any] = {}
-    current_row: int | None = None
-    cells: list[Any] = []
-    previous_column = -1
-
-    def cell_value(column: int, value: Any, formula: bytes | None) -> Any:
-        if formula is None or data_only:
-            return value
-        if context is None or current_row is None:
-            return value
-        text = formula_text(formula, groups, context, sheet_name, current_row, column)
-        return value if text is None else "=" + text
-
-    def finish() -> tuple[int, list[Any]]:
-        if current_row is None:
-            raise ValueError("XLSB row end without a row")
-        # Formula groups follow their master cell, so decode at row end.
-        if with_styles:
-            return current_row + 1, [
-                (column, cell_value(column, value, formula), style) for column, value, formula, style in cells
-            ]
-        return current_row + 1, [
-            (column, cell_value(column, value, formula)) for column, value, formula, _style in cells
-        ]
-
-    def scan(source: Iterable[tuple[int, bytes]]) -> Iterator[tuple[int, list[Any]]]:
-        nonlocal current_row, cells, previous_column
-        in_data = False
-        for kind, payload in source:
-            if kind == 0x91:
-                in_data = True
-            elif kind == 0x92:
-                break
-            elif in_data and kind == 0:
-                # A row record too short for its index is ignored: its cells
-                # stay in the row before (as in the native loader).
-                if len(payload) < 4:
-                    continue
-                index = struct.unpack_from("<I", payload)[0]
-                if index != 0xFFFFFFFF and index > _MAX_ROW_INDEX:
-                    raise InvalidFileError(
-                        f"XLSB row record has row index {index}, past the last row ({_MAX_ROW_INDEX})"
-                    )
-                if current_row is not None and current_row >= 0:
-                    yield finish()
-                current_row = -1 if index == 0xFFFFFFFF else index  # -1: no row, its cells are skipped
-                cells = []
-                previous_column = -1
-            elif in_data and 1 <= kind <= 0x12:
-                if current_row is None or current_row < 0:
-                    continue
-                if kind >= 0xC:
-                    if len(payload) < 4:
-                        continue
-                    column = previous_column + 1
-                    payload = struct.pack("<I", column) + payload
-                    kind -= 0xB
-                else:
-                    if len(payload) < 8:
-                        continue
-                    column = struct.unpack_from("<I", payload)[0]
-                if not 0 <= column < 16384:
-                    raise InvalidFileError("XLSB column exceeds Excel limits")
-                previous_column = column
-                if kind in _VALUE_CELL_MIN and not _readable_value_cell(kind, payload):
-                    continue
-                value, formula, style = cached_cell(kind, payload, reader)
-                cells.append((column, value, formula, style))
-            elif in_data and kind in (0x1AA, 0x1AB) and not data_only:
-                groups.update(formula_groups([(kind, payload)]))
-        if current_row is not None and current_row >= 0:
-            yield finish()
-
     if data is not None:
-        yield from scan(iter_record_payloads(data))
+        yield from scan.scan(iter_record_payloads(data))
         return
     with reader._archive.open(path) as stream:
-        yield from scan((record.record_id, payload) for record, payload in iter_records_stream(stream))
+        yield from scan.scan((record.record_id, payload) for record, payload in iter_records_stream(stream))
 
 
 def sheet_dimension(reader: Any, sheet_name: str) -> tuple[int, int, int, int] | None:

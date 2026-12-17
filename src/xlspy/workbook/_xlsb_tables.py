@@ -291,8 +291,8 @@ def plan_tables(workbook: Any, updater: XlsbUpdater) -> TablePlan:
     return TablePlan(tuple(added), tuple(changed), tuple(removed))
 
 
-def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTable, ...] = ()) -> None:
-    """Save the tables the sheet gained, changed or lost since it was loaded or last saved."""
+def _pending_table_changes(sheet: Worksheet) -> tuple[list[Any], list[Any], set[int], set[int]] | None:
+    """The sheet's added, removed and edited tables since it was saved; None when unchanged."""
     saved = list(getattr(sheet, "_saved_table_objects", ()))
     signatures = (getattr(sheet, "_saved_object_signatures", None) or {}).get("tables", ())
     current = list(sheet.tables)
@@ -306,20 +306,14 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
         if id(table) in current_ids and _table_signature(table) != signatures[index]
     }
     if not (added or removed or edited):
-        return
+        return None
+    return saved, added, removed, edited
 
-    handle = PackageHandle(updater)
-    package = _Package(updater)
-    path = handle.sheets[sheet.title]
-    rels = package.rels(path)
-    data = package.get(path) or b""
-    listed = _listed(package, path, rels, data)
-    # The model holds the tables it could read, in the order the sheet lists them.
-    readable = [item for item in listed if item.parsed is not None]
-    if len(readable) != len(saved):
-        raise UnsupportedFeatureError("table changes cannot be saved: the sheet's tables do not match the file")
-    parsed = [cast(TablePart, item.parsed) for item in readable]
-    renamed = {index for index in edited if saved[index].displayName != parsed[index].name}
+
+def _pivot_cache_updates(
+    package: _Package, saved: list[Any], parsed: list[TablePart], removed: set[int], renamed: set[int]
+) -> dict[str, bytes]:
+    """Cache definitions to rewrite for a rename; refuse removing a pivot source table."""
     removed_names = {
         (parsed[index].name or "").casefold(): parsed[index].name or "" for index in removed if parsed[index].name
     }
@@ -328,12 +322,12 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
         for index in renamed
         if parsed[index].name
     }
-    cache_updates: dict[str, bytes] = {}
+    updates: dict[str, bytes] = {}
     for part in package.names:
         if not (part.startswith("xl/pivotCache/") and part.endswith(".bin")):
             continue
-        data = package.get(part) or b""
-        source = pivot_cache_source_table(data)
+        cache_data = package.get(part) or b""
+        source = pivot_cache_source_table(cache_data)
         if source is None:
             continue
         key = source.casefold()
@@ -343,19 +337,30 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
                 "into a loaded XLSB workbook: remove the pivot first"
             )
         if key in rename_targets:
-            cache_updates[part] = rename_pivot_cache_source(data, rename_targets[key])
-    if removed:
-        removed_ids = {parsed[index].id for index in removed}
-        for part in package.names:
-            if not (part.startswith("xl/slicerCaches/") and part.endswith(".bin")):
-                continue
-            if removed_ids & _slicer_cache_table_ids(package.get(part) or b""):
-                name = next(parsed[index].name for index in removed if parsed[index].id in removed_ids)
-                raise UnsupportedFeatureError(
-                    f"table {name!r} is the source of a slicer cache, so removing it cannot be saved "
-                    "into a loaded XLSB workbook: remove the slicer first"
-                )
+            updates[part] = rename_pivot_cache_source(cache_data, rename_targets[key])
+    return updates
 
+
+def _check_slicer_caches(package: _Package, parsed: list[TablePart], removed: set[int]) -> None:
+    """Refuse removing a table a slicer cache is built on."""
+    if not removed:
+        return
+    removed_ids = {parsed[index].id for index in removed}
+    for part in package.names:
+        if not (part.startswith("xl/slicerCaches/") and part.endswith(".bin")):
+            continue
+        if removed_ids & _slicer_cache_table_ids(package.get(part) or b""):
+            name = next(parsed[index].name for index in removed if parsed[index].id in removed_ids)
+            raise UnsupportedFeatureError(
+                f"table {name!r} is the source of a slicer cache, so removing it cannot be saved "
+                "into a loaded XLSB workbook: remove the slicer first"
+            )
+
+
+def _check_edited_tables(
+    package: _Package, saved: list[Any], parsed: list[TablePart], removed: set[int], edited: set[int]
+) -> None:
+    """Refuse column-count edits and removing a table a formula refers to."""
     for index in edited - removed:
         first_col, _, last_col, _ = parse_cell_range(saved[index].ref)
         if last_col - first_col + 1 != len(parsed[index].columns):
@@ -363,7 +368,6 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
                 f"table {parsed[index].name!r}: changing its number of columns cannot be saved "
                 "into a loaded XLSB workbook yet"
             )
-
     for index in sorted(removed):
         if _is_referred_to(package, parsed[index].id):
             raise UnsupportedFeatureError(
@@ -371,7 +375,11 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
                 "into a loaded XLSB workbook yet: the formula would refer to a table that is gone"
             )
 
-    # Every check comes before the first change.
+
+def _final_tables(
+    package: _Package, listed: Any, saved: list[Any], added: list[Any], removed: set[int], edited: set[int]
+) -> tuple[list[Any], list[int], list[tuple[Any, Any]]]:
+    """The tables after the sync, with duplicate-name and overlap checks."""
     others = _other_tables(package, {item.part for item in listed})
     taken = {table.displayName.casefold() for table in others if table.displayName}
     kept = [index for index in range(len(saved)) if index not in removed]
@@ -385,21 +393,11 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
         for other_table, other in final[:position]:
             if (id(table) in changed or id(other_table) in changed) and _overlaps(excel.ref, other.ref):
                 raise ValueError(f"table {excel.display_name!r} ({excel.ref}) overlaps the sheet's table ({other.ref})")
-    patched = {}
-    for index in sorted(edited - removed):
-        table_part = readable[index].part
-        assert table_part is not None and readable[index].data is not None
-        patched[table_part] = patch_table_part(
-            cast(bytes, readable[index].data), _edit_for(sheet, saved[index], parsed[index])
-        )
-    new_columns = [table_column_names(excel, _header_row(sheet, excel)) for table, excel in final[len(kept) :]]
-    new_totals = [
-        _row_values(sheet, excel, parse_cell_range(excel.ref)[3]) if excel.totals_row else None
-        for _, excel in final[len(kept) :]
-    ]
+    return others, kept, final
 
-    for part, body in {**cache_updates, **patched}.items():
-        package.set(part, body)
+
+def _remove_table_parts(package: _Package, rels: Any, listed: Any, readable: Any, removed: set[int]) -> list[str]:
+    """Drop the removed tables' parts and relationships; return the kept rids."""
     rids = [item.rid for item in listed]
     for index in sorted(removed):
         item = readable[index]
@@ -413,12 +411,30 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
             for node in list(package.types):
                 if node.get("PartName") == "/" + item.part:
                     package.types.remove(node)
+    return rids
+
+
+def _write_new_tables(
+    package: _Package,
+    handle: PackageHandle,
+    rels: Any,
+    path: str,
+    sheet: Worksheet,
+    pending: tuple[PendingTable, ...],
+    others: list[Any],
+    parsed: list[TablePart],
+    new_tables: list[tuple[Any, Any]],
+    rids: list[str],
+) -> list[str]:
+    """Write the parts of the gained tables and relate them from the sheet."""
     planned = {id(item.table): item.ident for item in pending}
     next_id = max([table.id or 0 for table in others] + [part.id for part in parsed], default=0) + 1
     formula_context = handle.formula_context()
-    for (table, excel), columns, totals in zip(final[len(kept) :], new_columns, new_totals):
+    for table, excel in new_tables:
         part = package.free_part("xl/tables", "table", "bin")
         ident = planned.get(id(table), next_id)
+        columns = table_column_names(excel, _header_row(sheet, excel))
+        totals = _row_values(sheet, excel, parse_cell_range(excel.ref)[3]) if excel.totals_row else None
         package.set(
             part,
             cast(Any, XlsbWriter)._table_bin(
@@ -434,6 +450,46 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
         package.override(part, _TABLE_TYPE)
         rids.append(package.add_rel(rels, path, "table", part))
         next_id = max(next_id, ident) + 1
+    return rids
+
+
+def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTable, ...] = ()) -> None:
+    """Save the tables the sheet gained, changed or lost since it was loaded or last saved."""
+    changes = _pending_table_changes(sheet)
+    if changes is None:
+        return
+    saved, added, removed, edited = changes
+
+    handle = PackageHandle(updater)
+    package = _Package(updater)
+    path = handle.sheets[sheet.title]
+    rels = package.rels(path)
+    sheet_data = package.get(path) or b""
+    listed = _listed(package, path, rels, sheet_data)
+    # The model holds the tables it could read, in the order the sheet lists them.
+    readable = [item for item in listed if item.parsed is not None]
+    if len(readable) != len(saved):
+        raise UnsupportedFeatureError("table changes cannot be saved: the sheet's tables do not match the file")
+    parsed = [cast(TablePart, item.parsed) for item in readable]
+    renamed = {index for index in edited if saved[index].displayName != parsed[index].name}
+    cache_updates = _pivot_cache_updates(package, saved, parsed, removed, renamed)
+    _check_slicer_caches(package, parsed, removed)
+    _check_edited_tables(package, saved, parsed, removed, edited)
+
+    # Every check comes before the first change.
+    others, kept, final = _final_tables(package, listed, saved, added, removed, edited)
+    patched = {}
+    for index in sorted(edited - removed):
+        table_part = readable[index].part
+        assert table_part is not None and readable[index].data is not None
+        patched[table_part] = patch_table_part(
+            cast(bytes, readable[index].data), _edit_for(sheet, saved[index], parsed[index])
+        )
+
+    for part, body in {**cache_updates, **patched}.items():
+        package.set(part, body)
+    rids = _remove_table_parts(package, rels, listed, readable, removed)
+    rids = _write_new_tables(package, handle, rels, path, sheet, pending, others, parsed, final[len(kept) :], rids)
 
     block = b""
     if rids:
@@ -444,7 +500,7 @@ def sync_tables(updater: XlsbUpdater, sheet: Worksheet, pending: tuple[PendingTa
     package.set(
         path,
         replace_records(
-            data,
+            sheet_data,
             {BEGIN_LIST_PARTS, LIST_PART, END_LIST_PARTS},
             block,
             before=_AFTER_LIST_PARTS,
