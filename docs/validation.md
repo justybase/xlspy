@@ -47,13 +47,14 @@ The Excel builds actually exercised (all on Windows 11, desktop Excel):
 | Build | Channel (as reported) | Validation run | Corpus (`tests/data/excel_365/`) |
 | :--- | :--- | :--- | :--- |
 | 20527.0 | Microsoft 365 (16.0) | 2026-11-20 (`4343d33`) | original `features.*` corpus |
-| 20625.0 | Microsoft 365 (16.0) | 2026-12-13/14 in the table below; 2026-12-17, 345 passed at `a814c45` (1.4.0) | regenerated `features.*` plus `rich_formulas.*` (rich-text runs, XLOOKUP/LET etc.) on 2026-12-17 |
+| 20625.0 | Microsoft 365 (16.0) | 2026-12-13/14 in the table below; 2026-12-17, 345 passed at `a814c45` (1.4.0); 2026-12-18, 345 passed at `b1b57c1` (1.5.0) | regenerated `features.*` plus `rich_formulas.*` (rich-text runs, XLOOKUP/LET etc.) on 2026-12-17 |
 
 No other Excel version (2016, 2019, 2021, for the web) has been run against
 this suite; see Known limitations above.
 
 | Date | Excel | Commit | Result |
 | :--- | :--- | :--- | :--- |
+| 2026-12-18 | 16.0 (20625.0) | `b1b57c1` | 345 passed, 0 failed, 22 skipped |
 | 2026-12-17 | 16.0 (20625.0) | `a814c45` | 345 passed, 0 failed, 22 skipped |
 | 2026-12-14 | 16.0 (20625.0) | `6cb4905` | 345 passed, 0 failed, 23 skipped |
 | 2026-12-14 | 16.0 (20625.0) | `e64b676` | 341 passed, 0 failed, 23 skipped |
@@ -64,7 +65,7 @@ this suite; see Known limitations above.
 | 2026-11-20 | 16.0 (20527.0) | `4343d33` | 316 passed, 0 failed, 22 skipped |
 
 The newest artifact is
-`validation/excel-validation-2026-12-17-a814c45.json`; the first is
+`validation/excel-validation-2026-12-18-b1b57c1.json`; the first is
 `validation/excel-validation-2026-11-20-4343d33.json`. The skips are
 environment limits (no default printer, display scaling, VBA trust); the Excel
 conformance tests themselves all passed.
