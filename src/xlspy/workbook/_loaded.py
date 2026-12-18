@@ -1403,10 +1403,13 @@ def save_loaded(workbook: Workbook, filename: Any) -> None:
     original_states = _sheet_states(updater)
     original_active = _active_tab(updater)
     original_loaded_order = [name for name in sheet_order if name in workbook._loaded_worksheet_names]
-    renamed = {sheet._original_title: sheet.title for sheet in workbook._sheets}
+    renamed = {sheet._original_title: sheet.title for sheet in workbook._sheets if sheet._path is not None}
     renamed.update(renamed_chartsheets)
-    current_titles = {sheet.title for sheet in workbook._sheets}
-    keep = current_titles | {sheet._original_title for sheet in workbook._sheets}
+    # Only loaded sheets have parts in the package; a new sheet may reuse the
+    # title of a loaded sheet being removed, so its title must not keep the old part.
+    keep = {sheet._original_title for sheet in workbook._sheets if sheet._path is not None} | {
+        sheet.title for sheet in workbook._sheets if sheet._path is not None
+    }
     removed_any = _remove_loaded_sheets(workbook, updater, handle, keep)
     added = _add_loaded_sheets(workbook, updater, handle)
     _save_loaded_sheets(workbook, updater, handle, added)
@@ -1465,7 +1468,7 @@ def _add_loaded_sheets(workbook: Workbook, updater: Any, handle: PackageHandle) 
     """Add and rename the model's new sheets; returns the names that were added."""
     added = set()
     for index, sheet in enumerate(workbook._sheets):
-        if sheet._original_title not in handle.sheets and sheet.title not in handle.sheets:
+        if sheet._path is None:
             add_sheet(updater, workbook, sheet, index)
             added.add(sheet.title)
         elif sheet.title != sheet._original_title and sheet._original_title in handle.sheets:

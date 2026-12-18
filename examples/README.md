@@ -48,6 +48,7 @@ pip install xlspy[pandas]   # or: pip install xlspy[polars]
 | [`dataframe_writer_methods.py`](dataframe_writer_methods.py) | `add_sheet` + `write_dataframe` + `write_sheet` across several sheets (including a hidden one). |
 | [`dataframe_formats_and_index.py`](dataframe_formats_and_index.py) | `include_index=True`, per-column `formats={...}` and `na_rep`. |
 | [`dataframe_roundtrip.py`](dataframe_roundtrip.py) | Write a DataFrame, read it back with `ExcelReader`, rebuild it. |
+| [`pandas_to_excel_engine.py`](pandas_to_excel_engine.py) | Register the `"xlspy"` engine and use `pd.ExcelWriter` / `df.to_excel` / `pd.read_excel` for XLSX and XLSB. |
 | [`polars_to_xlsx_xlsb.py`](polars_to_xlsx_xlsb.py) | The same API with a polars DataFrame, including durations and nulls. |
 
 ## Benchmarks

@@ -15,9 +15,10 @@ Style the result with charts, tables, formatting, and cell notes — all from Py
 **2.5 million cells in under a second, as XLSB.**
 
 Times are medians of three runs. The Windows row was measured with xlspy 1.4.0
-on Python 3.14.2 (2026-12-16). WSL2 and macOS rows are historical xlspy 0.14.0
-measurements on Python 3.14 (2026-11-05), so cross-platform differences are
-indicative, not a controlled hardware comparison.
+on Python 3.14.2 (2026-12-16); xlspy 1.5.0 adds pandas integration without
+changing these core streaming paths. WSL2 and macOS rows are historical xlspy
+0.14.0 measurements on Python 3.14 (2026-11-05), so cross-platform differences
+are indicative, not a controlled hardware comparison.
 
 50,000 × 50 cells:
 
@@ -51,7 +52,7 @@ results and methodology:
 | :--- | :--- |
 | **Export large datasets** | XLSB and XLSX output from a generator or database cursor, with bounded memory via `use_shared_strings=False`, and native (Rust) acceleration for supported read and write paths. A failed export publishes no partial workbook ([failure handling](https://justybase.github.io/xlspy/guide/writing/#failure-handling)). |
 | **Deliver polished reports** | Cell styles, number formats, formulas, dropdown validation, hyperlinks, images, print setup, charts (column, bar, line, area, pie, doughnut, scatter, stacked — the chart types listed in the feature table), tables, and conditional formatting. Both XLSX and XLSB support them; see the [feature support table](https://justybase.github.io/xlspy/guide/objects/#feature-support). |
-| **Work with DataFrames** | Export pandas or polars data directly to either format. |
+| **Work with DataFrames** | Export pandas or polars data directly to either format, use the optional `engine="xlspy"` with `pd.read_excel` / `DataFrame.to_excel` (including XLSB and append mode), or stream chunks with `read_dataframe`. |
 | **Refresh a familiar template** | Replace data in XLSB, XLSX, or XLSM while keeping workbook structure, styles, and unrelated sheets. |
 | **Connect a data pipeline** | Read rows as a generator and stream updates from a database cursor. |
 

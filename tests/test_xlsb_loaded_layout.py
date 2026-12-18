@@ -190,6 +190,36 @@ def _check_removal(workbook):
     assert workbook["Other"]["A1"].value in ("=#REF!B2*2", "=Data!B2*2")
 
 
+def _set_replacement(workbook):
+    old = workbook["Data"]
+    index = workbook.index(old)
+    workbook.remove(old)
+    new = workbook.create_sheet("Data", index=index)
+    new["A1"] = "fresh"
+    new["B2"] = 99
+
+
+def _check_replacement(workbook):
+    assert workbook.sheetnames == ["Data", "Other"]
+    assert workbook["Data"]["A1"].value == "fresh"
+    assert workbook["Data"]["B2"].value == 99
+    assert workbook["Data"]["C3"].value is None
+
+
+def _set_reused_title(workbook):
+    workbook["Data"].title = "Renamed"
+    new = workbook.create_sheet("Data")
+    new["A1"] = "fresh"
+    assert workbook["Renamed"]["A1"].value == "name1"
+
+
+def _check_reused_title(workbook):
+    assert workbook.sheetnames == ["Renamed", "Other", "Data"]
+    assert workbook["Renamed"]["A1"].value == "name1"
+    assert workbook["Data"]["A1"].value == "fresh"
+    assert workbook["Data"]["B2"].value is None
+
+
 def _set_properties(workbook):
     workbook.properties.title = "Quarterly"
     workbook.properties.creator = "Analyst"
@@ -261,6 +291,8 @@ CASES = {
     "filter": (_set_filter, _check_filter),
     "sheets": (_set_sheets, _check_sheets),
     "removal": (_set_removal, _check_removal),
+    "replacement": (_set_replacement, _check_replacement),
+    "reused_title": (_set_reused_title, _check_reused_title),
     "properties": (_set_properties, _check_properties),
     "conditional": (_set_conditional, _check_conditional),
 }
@@ -274,6 +306,36 @@ def test_edit_is_saved(source, tmp_path, case):
         check(reloaded)
     finally:
         reloaded.close()
+
+
+@pytest.mark.parametrize("extension", ["xlsx", "xlsb"])
+def test_replacing_the_only_sheet_reuses_its_title(tmp_path, extension):
+    path = tmp_path / f"only.{extension}"
+    workbook = Workbook()
+    workbook.active.title = "Only"
+    workbook.active["A1"] = "old"
+    workbook.active["B2"] = 1
+    workbook.save(path)
+    workbook.close()
+
+    loaded = load_workbook(path)
+    try:
+        loaded.remove(loaded["Only"])
+        sheet = loaded.create_sheet("Only")
+        sheet["A1"] = "new"
+        sheet["C3"] = 2
+        loaded.save(tmp_path / f"out.{extension}")
+    finally:
+        loaded.close()
+
+    saved = load_workbook(tmp_path / f"out.{extension}")
+    try:
+        assert saved.sheetnames == ["Only"]
+        assert saved["Only"]["A1"].value == "new"
+        assert saved["Only"]["B2"].value is None
+        assert saved["Only"]["C3"].value == 2
+    finally:
+        saved.close()
 
 
 def test_unedited_layout_keeps_the_sheet_part(tmp_path):

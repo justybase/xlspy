@@ -7,8 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-17
+
+### Added
+
+- Optional pandas Excel engine (`engine="xlspy"`): `xlspy.register_pandas()` or
+  `import xlspy.pandas_engine` registers `DataFrame.to_excel` /
+  `pd.ExcelWriter` and `pd.read_excel` / `pd.ExcelFile` for `.xlsx` and `.xlsb`
+  without importing pandas on `import xlspy`. Writing supports multiple sheets,
+  offsets, MultiIndex headers and indexes, merges, `freeze_panes`, autofilter
+  (pandas 2.2+), date/datetime formats, `na_rep`/`float_format`, `Styler`
+  styles, `engine_kwargs`, file-like targets and append mode (`mode="a"`) with
+  pandas' `if_sheet_exists` policies (`"error"`, `"new"`, `"replace"`,
+  `"overlay"`) through the loaded-workbook model. Reading uses pandas' full
+  parser and accepts `data_only` and `errors` in `engine_kwargs`; XLSB dates are
+  returned as timestamps.
+- `read_dataframe` now streams cells directly into column buffers and supports
+  `sheet_name` lists and `None` (every sheet), `header` as a row number or
+  MultiIndex levels, `names`, `usecols` (names, indexes, Excel ranges,
+  negatives, callables), `skiprows` (int, list, callable), `index_col`,
+  `parse_dates` (columns or format mapping), `converters`, `na_values`,
+  `dtype_backend` (`"numpy_nullable"` / `"pyarrow"`), exact integer inference
+  to `int64`, and `chunksize` iteration. `iter_dataframes()` is the public
+  streaming wrapper around `chunksize`.
+- `to_xlsx` / `to_xlsb` accept a `{sheet_name: DataFrame}` mapping to write
+  several sheets in one call, and `write_dataframe` / `to_xlsx` / `to_xlsb`
+  accept `table="Name"` as a shortcut for creating an `ExcelTable` over the
+  written range.
+
 ### Fixed
 
+- In loaded XLSX and XLSB workbooks, removing a sheet and creating a new sheet
+  with the same title (or replacing the only XLSB sheet) now removes the old
+  worksheet part and saves the new sheet; renaming a loaded sheet and creating
+  a new sheet with the old title keeps both with their own contents. This also
+  makes pandas' `if_sheet_exists="replace"` work in append mode.
 - A loaded XLSB pivot with calculated cache fields (`fLoadFmla` and the field's
   formula) or grouped cache fields (`BrtBeginPCDFGroup`) now loads with
   `supports_edit=False` and the same specific reason as in XLSX instead of

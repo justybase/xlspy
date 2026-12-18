@@ -64,12 +64,25 @@ from .pivots import LoadedPivotField, LoadedPivotTable, PivotTable, PivotValue
 from .outline import Group
 from .printing import PageMargins, PrintSettings
 from ._sheet_options import SheetOptions
-from .dataframe import dataframe_to_rows, read_dataframe, to_xlsb, to_xlsx
+from .dataframe import dataframe_to_rows, iter_dataframes, read_dataframe, to_xlsb, to_xlsx
 
 try:  # pyproject.toml is the single source of the version
     __version__ = _metadata_version("xlspy")
 except _PackageNotFoundError:  # imported from a source tree that was never installed
     __version__ = "0+unknown"
+
+
+def register_pandas() -> None:
+    """Register xlspy's optional ``"xlspy"`` engine with pandas.
+
+    After calling this (or ``import xlspy.pandas_engine``), ``DataFrame.to_excel``
+    and ``pd.ExcelWriter`` accept ``engine="xlspy"`` for ``.xlsx`` and ``.xlsb``
+    files.  ``import xlspy`` itself never imports pandas.
+    """
+    from .pandas_engine import register_pandas_engine
+
+    register_pandas_engine()
+
 
 _WORKBOOK_EXPORTS = {
     "Workbook",
@@ -196,7 +209,9 @@ __all__ = [
     "SheetOptions",
     "PrintSettings",
     "dataframe_to_rows",
+    "iter_dataframes",
     "read_dataframe",
+    "register_pandas",
     "to_xlsx",
     "to_xlsb",
     "Workbook",

@@ -1,5 +1,5 @@
 ---
-description: "Export pandas and polars DataFrames to XLSX or XLSB, including formats, missing values and indexes."
+description: "Read and write pandas and polars DataFrames and use the optional pandas engine for XLSX and XLSB."
 ---
 
 # pandas and polars DataFrames
@@ -31,6 +31,14 @@ df = pd.DataFrame({
 
 to_xlsx(df, "people.xlsx")
 to_xlsb(df, "people.xlsb")
+```
+
+Pass a `{sheet_name: DataFrame}` mapping to write several sheets in one call,
+and `table="Name"` to turn the written range into a filterable Excel table:
+
+```python
+to_xlsx({"People": df, "Notes": notes}, "report.xlsx")
+to_xlsb(df, "people.xlsb", table="PeopleTable")
 ```
 
 The same works for polars, with an identical API:
@@ -70,28 +78,110 @@ with XlsxWriter("report.xlsx") as writer:
 ## Reading into a DataFrame
 
 `read_dataframe` streams a sheet into pandas or polars without building a list
-of rows first. It works for XLSX and XLSB, and for an already open `ExcelReader`:
+of rows first: cells are appended to column buffers as the sheet is read. It
+works for XLSX and XLSB, and for an already open `ExcelReader`:
 
 ```python
 from xlspy import read_dataframe
 
 df = read_dataframe("report.xlsx", sheet_name="Sales")
-frames = read_dataframe("report.xlsb", sheet_name=None)   # {name: DataFrame}
+frames = read_dataframe("report.xlsb", sheet_name=["Sales", "Notes"])  # {name: DataFrame}
+all_frames = read_dataframe("report.xlsx", sheet_name=None)           # every sheet
 ```
 
-`header=True` uses the first row as column names, `header=False` generates
-`column_0`, `column_1`, ..., and a sequence supplies the names. `usecols`,
-`nrows` and `dtype` work like their pandas counterparts. Choose the engine with
-`engine="pandas"` or `engine="polars"`; `"auto"` prefers pandas. `ExcelReader`
-also has `to_pandas()` and `to_polars()`.
+`sheet_name` accepts a name, an index, a list of names/indexes, or `None` for
+every sheet. `header=True` uses the first row as column names, `header=False`
+or `None` generates `column_0`, `column_1`, ..., an integer selects that
+zero-based header row, a list of ints builds MultiIndex columns from several
+rows, and a sequence of strings (or `names=[...]`) supplies the names.
+`usecols` accepts names, indexes, an Excel range such as `"A:C"`, or a
+callable; `nrows`, `dtype`, `skiprows`, `index_col`, `parse_dates`,
+`converters`, `na_values` and `dtype_backend` (`"numpy_nullable"` or
+`"pyarrow"`) work like their pandas counterparts. Integer cells come back as
+integers (`int64`) rather than floats when the column has no missing values.
 
-### Options
+Choose the engine with `engine="pandas"` or `engine="polars"`; `"auto"`
+prefers pandas. `ExcelReader` also has `to_pandas()` and `to_polars()`.
+For very large sheets, `chunksize` returns an iterator of bounded DataFrames,
+and `iter_dataframes` is the readable wrapper around it:
+
+```python
+from xlspy import iter_dataframes, read_dataframe
+
+for chunk in read_dataframe("big.xlsb", sheet_name="Events", chunksize=50_000):
+    process(chunk)
+
+for chunk in iter_dataframes("big.xlsx", chunksize=50_000, usecols="A:D"):
+    process(chunk)
+```
+
+`index_col`, `parse_dates` and `dtype_backend` are pandas-only; using them with
+`engine="polars"` raises `ValueError`. For the full set of pandas parsing
+arguments (MultiIndex `header`, `skipfooter`, `comment`, `thousands`, `decimal`
+and the default NA strings), use the pandas engine below.
+
+### Writing options
 
 | Parameter | Applies to | Meaning |
 |-----------|-----------|---------|
 | `include_index` | pandas only | Prepend the index as leading column(s); all MultiIndex levels are written. polars has no index and raises `ValueError`. |
 | `na_rep` | both | Text written for missing cells (`None` / `NaN` / `NaT` / `NA`). Default is `None`, i.e. an empty cell. |
 | `formats` | both | `{column_name: format_string}` mapping, using the constants from `xlspy.F`. |
+| `table` | both | Shortcut for `write_dataframe` / `to_xlsx` / `to_xlsb`: an Excel table display name covering the written header and rows (same as passing `tables=[ExcelTable(...)]`). |
+
+## pandas engine: `read_excel` and `to_excel`
+
+pandas users can keep pandas' own APIs and use xlspy as the Excel engine for
+both formats, including **writing `.xlsb`**, which pandas cannot write without
+an engine. Register it once in the process; `import xlspy` still never imports
+pandas by itself:
+
+```python
+import pandas as pd
+import xlspy
+
+xlspy.register_pandas()   # or: import xlspy.pandas_engine
+
+# Write one or many sheets, XLSX or XLSB
+df.to_excel("report.xlsb", engine="xlspy")
+with pd.ExcelWriter("report.xlsx", engine="xlspy") as writer:
+    df.to_excel(writer, sheet_name="Sales", index=False, freeze_panes=(1, 0))
+    pd.DataFrame({"note": ["ok"]}).to_excel(writer, sheet_name="Notes", index=False)
+
+# Read either format with the full pandas parser
+frames = pd.read_excel("report.xlsb", engine="xlspy", sheet_name=None)
+```
+
+Pandas handles the formatting of the cells — headers, indexes, MultiIndex,
+merges, `na_rep`, `float_format`, `inf_rep`, `columns`, `startrow`/`startcol`,
+`freeze_panes`, autofilter (pandas 2.2+) and `Styler` cell styles — and xlspy
+writes the workbook. `pd.ExcelWriter` accepts `engine_kwargs` forwarded to the underlying
+`XlsxWriter`/`XlsbWriter` (`compression_level`, `use_shared_strings`,
+`spool_max_bytes`, `strings_to_formulas`, `strings_to_numbers`,
+`strings_to_urls`, `nan_inf_to_errors`). The format comes from the path
+extension; for a binary file object such as `io.BytesIO`, pass
+`engine_kwargs={"format": "xlsb"}` (the default is `"xlsx"`).
+
+Supported writer extensions are `.xlsx` and `.xlsb`. `pd.ExcelWriter` supports
+append mode (`mode="a"`) in both formats: the existing workbook is opened
+through xlspy's loaded-workbook model, untouched sheets and objects are kept,
+and pandas' `if_sheet_exists` policies work (`"error"` by default, `"new"`,
+`"replace"`, `"overlay"`). `mode="a"` accepts `format` in `engine_kwargs` for
+file-like targets; writer tuning options are write-mode only.
+
+For reading, `engine_kwargs` accepts `data_only=False` to return formula text
+and `errors="openpyxl"` for plain error labels. Reading XLSB dates returns real
+timestamps because xlspy converts Excel date formats, unlike the legacy
+`pyxlsb` engine.
+
+### `read_dataframe` or `pd.read_excel`?
+
+| Need | Use |
+|------|-----|
+| Bounded-memory streaming, chunks (`chunksize` / `iter_dataframes`), xlspy-native options | `read_dataframe` |
+| Full pandas parsing options, MultiIndex rules and pandas-compatible dtypes | `pd.read_excel(..., engine="xlspy")` after `xlspy.register_pandas()` |
+| `DataFrame.to_excel` / `pd.ExcelWriter`, including XLSB | `engine="xlspy"` after `xlspy.register_pandas()` |
+| xlspy-specific formats, styles, charts or other objects | `XlsxWriter.write_dataframe` / `XlsbWriter.write_dataframe` |
 
 Values are converted to the types the writers understand:
 

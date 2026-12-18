@@ -21,6 +21,8 @@ from typing import Any, cast
 from collections.abc import Iterator
 
 from . import _accel
+from .refs import column_label
+from .styles import ExcelTable
 
 _MISSING = object()
 _SECONDS_PER_DAY = 86400.0
@@ -179,6 +181,33 @@ def _convert_cell(cell: Any, fmt_string: str | None, na_rep: Any, pd: Any, np: A
     if fmt_string is not None:
         return (value, fmt_string)
     return value
+
+
+def dataframe_table(df: Any, display_name: str, *, include_index: bool = False) -> Any:
+    """Build an ``ExcelTable`` covering the rows ``dataframe_to_rows`` writes.
+
+    The table range starts at A1 (where ``write_dataframe`` writes its header)
+    and includes the header row plus every DataFrame row.
+    """
+    if not isinstance(display_name, str):
+        raise TypeError("table must be a string display name")
+    if _is_pandas_frame(df):
+        rows = len(df)
+        columns = len(df.columns) + (getattr(df.index, "nlevels", 1) if include_index else 0)
+    elif _is_polars_frame(df):
+        if include_index:
+            raise ValueError("polars DataFrames have no index, so include_index=True is not supported.")
+        rows = len(df)
+        columns = len(df.columns)
+    else:
+        raise TypeError(
+            "Expected a pandas or polars DataFrame, got "
+            f"{type(df).__module__}.{type(df).__qualname__}. "
+            "Install pandas or polars to use write_dataframe()."
+        )
+    if columns < 1:
+        raise ValueError("a DataFrame table needs at least one column")
+    return ExcelTable(display_name, f"A1:{column_label(columns - 1)}{rows + 1}")
 
 
 def dataframe_to_rows(

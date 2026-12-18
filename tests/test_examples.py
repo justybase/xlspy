@@ -29,6 +29,7 @@ TAKES_DIRECTORY = {
     "dataframe_to_xlsx.py",
     "dataframe_writer_methods.py",
     "format_demo.py",
+    "pandas_to_excel_engine.py",
     "polars_to_xlsx_xlsb.py",
 }
 EXTRA_ARGS = {"xlsx_streaming_export.py": ["--rows", "2000"]}
@@ -38,6 +39,7 @@ NEEDS = {
     "dataframe_to_xlsb.py": "pandas",
     "dataframe_to_xlsx.py": "pandas",
     "dataframe_writer_methods.py": "pandas",
+    "pandas_to_excel_engine.py": "pandas",
     "polars_to_xlsx_xlsb.py": "polars",
 }
 

@@ -172,36 +172,49 @@ def _sync_sheet_list(workbook: Workbook, updater: Any) -> None:
     """Remove, rename, add and reorder the package's sheets to match the model."""
     sheets = workbook._sheets
     loaded = [sheet for sheet in sheets if not _is_new(sheet)]
+    new = [sheet for sheet in sheets if _is_new(sheet)]
     kept = {sheet._original_title for sheet in loaded}
-    for name in updater.get_sheet_names():
-        if name in workbook._loaded_worksheet_names and name not in kept:
-            updater.remove_sheet(name)
     renamed: list[Any] = [sheet for sheet in loaded if sheet.title != sheet._original_title]
     renamed.extend(
         chartsheet
         for chartsheet in workbook._chartsheets
         if chartsheet._part is not None and chartsheet.title != chartsheet._original_title
     )
-    # Through temporary names, so that sheets can swap titles.
-    taken = (
-        set(updater.get_sheet_names())
-        | {sheet.title for sheet in sheets}
-        | {sheet.title for sheet in workbook._chartsheets}
-    )
-    temporary: dict = {}
+    # Through temporary names, so that sheets can swap titles and a removed
+    # sheet's title can be reused by a new sheet without touching its old part.
+    taken = {name.casefold() for name in updater.get_sheet_names()}
+    taken |= {sheet.title.casefold() for sheet in sheets}
+    taken |= {sheet.title.casefold() for sheet in workbook._chartsheets}
+    counter = 0
+
+    def take_temp() -> str:
+        nonlocal counter
+        while True:
+            candidate = f"~xlspy{counter}"
+            counter += 1
+            if candidate.casefold() not in taken:
+                taken.add(candidate.casefold())
+                return candidate
+
+    temporary: dict[Any, str] = {}
     for sheet in renamed:
-        number = len(temporary)
-        while f"~xlspy{number}" in taken:
-            number += 1
-        name = f"~xlspy{number}"
-        taken.add(name)
+        name = take_temp()
         temporary[sheet] = name
         updater.rename_sheet(sheet._original_title, name)
+    # Add new sheets before removals: removing the last old sheet first would
+    # be refused, and their final titles may still be held by old sheets.
+    new_temporary: dict[Any, str] = {}
+    for sheet in new:
+        name = take_temp()
+        new_temporary[sheet] = name
+        sheet._path = updater.add_sheet(name)
+    for name in list(updater.get_sheet_names()):
+        if name in workbook._loaded_worksheet_names and name not in kept:
+            updater.remove_sheet(name)
     for sheet, name in temporary.items():
         updater.rename_sheet(name, sheet.title)
-    for sheet in sheets:
-        if _is_new(sheet):
-            sheet._path = updater.add_sheet(sheet.title)
+    for sheet, name in new_temporary.items():
+        updater.rename_sheet(name, sheet.title)
     titles = [sheet.title for sheet in sheets]
     current = updater.get_sheet_names()
     # Sheets the model does not hold (if any) keep their positions.

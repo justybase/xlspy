@@ -26,7 +26,7 @@ from ._xlsb_writer_consts import _capture_cells
 from ._xlsb_writer_host import _XlsbWriterHost
 from ._writer_common import SheetSpec
 from ._metadata import SheetProtection
-from ._dataframe_rows import dataframe_to_rows
+from ._dataframe_rows import dataframe_table, dataframe_to_rows
 
 if TYPE_CHECKING:
     from .comments import Comment
@@ -243,6 +243,7 @@ class _XlsbSheetMixin(_XlsbWriterHost):
         na_rep: Any = None,
         formats: dict | None = None,
         *,
+        table: str | None = None,
         header_style: Style | None = None,
         styles: dict[str, Style] | None = None,
         merges: list[str] | tuple[str, ...] | None = None,
@@ -288,8 +289,14 @@ class _XlsbSheetMixin(_XlsbWriterHost):
             Value for missing cells, defaults to ``None`` (empty cell).
         formats:
             Optional ``{column_name: format_string}`` mapping (see ``xlspy.F``).
+        table:
+            Optional Excel table display name; creates an ``ExcelTable`` over
+            the written header and rows (equivalent to passing ``tables=[...]``).
         """
 
+        if table is not None:
+            extra_table = dataframe_table(df, table, include_index=include_index)
+            tables = [*(tables or ()), extra_table]
         self.write_sheet(
             dataframe_to_rows(df, include_index=include_index, na_rep=na_rep, formats=formats),
             header_style=header_style,

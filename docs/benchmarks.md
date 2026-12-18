@@ -8,7 +8,34 @@ description: "xlspy read and write benchmarks with hardware, datasets and reprod
 
 `xlspy` includes a **native extension** (`_rs_core`, Rust/PyO3) that accelerates XLSB read and write, the XLSX read and write paths and workbook-model loading. It is enabled by default. Set `XLSPY_ACCEL=python` to force the pure-Python fallback.
 
-The newest measurements are from the xlspy 1.4.0 development tree on Windows (2026-12-16). Earlier cross-platform tables remain as historical baselines: the [0.14.0 candidate](#release-candidate-0140-2026-11-05) has WSL2 and Mac measurements, the [Rust baseline](#rust-benchmark-baseline-2026-11-02) and later sections keep older Windows runs, and the [historical C-extension results](#historical-results-c-extension-2026-10-19-to-2026-10-30) predate the Rust port.
+The newest measurements are from the xlspy 1.5.0 development tree on Windows (2026-12-17). Earlier cross-platform tables remain as historical baselines: the [0.14.0 candidate](#release-candidate-0140-2026-11-05) has WSL2 and Mac measurements, the [Rust baseline](#rust-benchmark-baseline-2026-11-02) and later sections keep older Windows runs, and the [historical C-extension results](#historical-results-c-extension-2026-10-19-to-2026-10-30) predate the Rust port.
+
+## xlspy 1.5.0 main (2026-12-17, Windows)
+
+Windows 11 (build 26300), AMD Ryzen 7 7840HS (16 logical CPUs), Python 3.14.2,
+pandas 3.1.0, openpyxl 3.1.5, xlsxwriter 3.3.1, xlspy 1.5.0 source tree.
+`benchmarks/bench_pandas.py` measured a mixed 50,000 × 20 DataFrame (1 million
+cells) with medians of three runs:
+
+### Pandas integration (50,000 × 20)
+
+| Path | Time, s | IQR, s |
+| :--- | ---: | ---: |
+| xlspy `to_xlsb` | **0.73** | 0.02 |
+| xlspy `to_xlsx` | **0.81** | 0.02 |
+| pandas `engine="xlspy"` (XLSB) | 3.49 | 0.09 |
+| pandas `engine="xlspy"` (XLSX) | 3.52 | 0.08 |
+| pandas `engine="xlsxwriter"` (XLSX) | 10.90 | 0.15 |
+| pandas `engine="openpyxl"` (XLSX) | 14.94 | 0.07 |
+| `read_dataframe` (XLSB) | 0.62 | 0.02 |
+| `read_dataframe` (XLSX) | 1.00 | 0.12 |
+| `pd.read_excel` `engine="xlspy"` (XLSB) | **0.40** | 0.02 |
+| `pd.read_excel` `engine="xlspy"` (XLSX) | **0.72** | 0.06 |
+| `pd.read_excel` `engine="openpyxl"` (XLSX) | 5.09 | 0.32 |
+
+`read_dataframe` streams rows into column buffers and supports bounded-memory
+chunks; the pandas engine builds the full sheet rows for pandas' own parser.
+Raw result: [`pandas-2026-12-17.json`](benchmark-results/pandas-2026-12-17.json).
 
 ## xlspy 1.4.0 main (2026-12-16, Windows)
 

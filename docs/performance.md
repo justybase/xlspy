@@ -11,8 +11,10 @@ accelerates XLSB read and write, the XLSX read and write paths, column widths an
 ## Headline numbers
 
 50,000 × 50 cells (2.5 million cells), medians of three runs. The Windows row is
-from the xlspy 1.4.0 development tree on Python 3.14.2 (2026-12-16); the macOS
-row is a historical xlspy 0.14.0 measurement on Python 3.14.10 (2026-11-05):
+from the xlspy 1.4.0 development tree on Python 3.14.2 (2026-12-16), and
+xlspy 1.5.0 keeps those core streaming paths unchanged while adding the pandas
+engine and streaming options; the macOS row is a historical xlspy 0.14.0
+measurement on Python 3.14.10 (2026-11-05):
 
 | Machine | xlspy XLSB | xlspy XLSX | xlsxwriter | openpyxl |
 | :--- | ---: | ---: | ---: | ---: |

@@ -6,7 +6,7 @@ description: "How the reader, updater and writer paths fit together, and where t
 
 xlspy grew in three stages. Each stage still has code in the package, and the
 public API reaches more than one of them. This page maps which module does what,
-so changes go to the right place. It describes the code as of xlspy 1.4.0
+so changes go to the right place. It describes the code as of xlspy 1.5.0
 (2026-12-17); the decision records are in the [ADR index](adr/index.md).
 
 ## The three generations
@@ -25,7 +25,7 @@ Stage 3 is not independent of the earlier stages:
   them only through `_package_handle.PackageHandle` (see below).
 - `Workbook.save` writes loaded sheets with `workbook/_loaded.save_loaded`. In
   the save path `workbook/_writer.py` still constructs `XlsxUpdater`.
-- `dataframe.py` and the sheet writers use `XlsxWriter` and `XlsbWriter` directly.
+- `dataframe.py`, `pandas_engine.py` and the sheet writers use `XlsxWriter` and `XlsbWriter` directly; `pandas_engine.py` is the optional pandas reader/writer adapter and is imported only when pandas is requested.
 
 ## Module layout after the split
 

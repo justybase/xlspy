@@ -31,6 +31,7 @@ EXAMPLES = [
     "dataframe_writer_methods.py",
     "dataframe_formats_and_index.py",
     "dataframe_roundtrip.py",
+    "pandas_to_excel_engine.py",
     "polars_to_xlsx_xlsb.py",
 ]
 
@@ -85,6 +86,99 @@ def test_shortcuts_roundtrip(tmp_dir, sample_df, ext, shortcut):
     assert rows[1][4] == datetime.datetime(2024, 1, 15, 10, 30)
     # Excel stores numbers as doubles, so Decimal comes back as float.
     assert rows[1][5] == 3.14
+
+
+@pytest.mark.parametrize("ext,shortcut", [("xlsx", to_xlsx), ("xlsb", to_xlsb)])
+def test_shortcut_mapping_writes_multiple_sheets(tmp_dir, ext, shortcut):
+    pd = _pd()
+    from xlspy import ExcelReader
+
+    path = os.path.join(tmp_dir, f"mapping.{ext}")
+    frames = {
+        "Sales": pd.DataFrame({"region": ["N", "S"], "total": [10, 20]}),
+        "Notes": pd.DataFrame({"note": ["ok"]}),
+    }
+    assert shortcut(frames, path, freeze_panes="A2") == path
+    with ExcelReader(path) as reader:
+        assert reader.get_sheet_names() == ["Sales", "Notes"]
+        assert reader.read_all("Sales") == [["region", "total"], ["N", 10], ["S", 20]]
+        assert reader.read_all("Notes") == [["note"], ["ok"]]
+
+
+def test_shortcut_mapping_validation(tmp_dir):
+    pd = _pd()
+    path = os.path.join(tmp_dir, "mapping_bad.xlsx")
+    with pytest.raises(ValueError, match="empty"):
+        to_xlsx({}, path)
+    with pytest.raises(TypeError, match="strings"):
+        to_xlsx({1: pd.DataFrame({"a": [1]})}, path)
+    with pytest.raises(ValueError, match="sheet_name"):
+        to_xlsx({"Data": pd.DataFrame({"a": [1]})}, path, sheet_name="Data")
+    assert not os.path.exists(path)
+
+
+@pytest.mark.parametrize("ext,shortcut", [("xlsx", to_xlsx), ("xlsb", to_xlsb)])
+def test_shortcut_table_creates_excel_table(tmp_dir, ext, shortcut):
+    pd = _pd()
+    from xlspy import load_workbook
+
+    path = os.path.join(tmp_dir, f"table.{ext}")
+    frame = pd.DataFrame({"name": ["Alice", "Bob"], "score": [1, 2]})
+    shortcut(frame, path, table="Scores")
+    workbook = load_workbook(path)
+    try:
+        table = next(iter(workbook["Sheet1"].tables))
+        assert table.display_name == "Scores"
+        assert table.ref == "A1:B3"
+        assert workbook["Sheet1"]["A1"].value == "name"
+    finally:
+        workbook.close()
+
+
+def test_writer_table_shortcut_counts_index_and_multiindex_columns(tmp_dir):
+    pd = _pd()
+    from xlspy import load_workbook
+
+    path = os.path.join(tmp_dir, "table_multi.xlsb")
+    columns = pd.MultiIndex.from_arrays([["A", "A"], ["x", "y"]])
+    index = pd.MultiIndex.from_tuples([("g", 1), ("h", 2)])
+    frame = pd.DataFrame([[1, 2], [3, 4]], columns=columns, index=index)
+    with XlsbWriter(path) as writer:
+        writer.add_sheet("Data")
+        writer.write_dataframe(frame, include_index=True, table="Multi")
+    workbook = load_workbook(path)
+    try:
+        assert next(iter(workbook["Data"].tables)).ref == "A1:D3"
+    finally:
+        workbook.close()
+    with pytest.raises(TypeError, match="display name"):
+        to_xlsx(pd.DataFrame({"a": [1]}), os.path.join(tmp_dir, "bad.xlsx"), table=123)
+
+
+@pytest.mark.parametrize("ext,shortcut", [("xlsx", to_xlsx), ("xlsb", to_xlsb)])
+def test_table_shortcut_with_polars_and_errors(tmp_dir, ext, shortcut):
+    pl = _pl()
+    from xlspy import load_workbook
+
+    path = os.path.join(tmp_dir, f"polars_table.{ext}")
+    frame = pl.DataFrame({"a": [1, 2], "b": ["x", "y"]})
+    shortcut(frame, path, table="PolarsTable")
+    workbook = load_workbook(path)
+    try:
+        table = next(iter(workbook["Sheet1"].tables))
+        assert table.display_name == "PolarsTable"
+        assert table.ref == "A1:B3"
+    finally:
+        workbook.close()
+
+    other = os.path.join(tmp_dir, f"polars_table_error.{ext}")
+    with pytest.raises(ValueError, match="no index"):
+        shortcut(frame, other, include_index=True, table="PolarsTable")
+    with pytest.raises(TypeError, match="pandas or polars"):
+        shortcut(object(), other, table="PolarsTable")
+    with pytest.raises(ValueError, match="at least one column"):
+        shortcut(pl.DataFrame(), other, table="PolarsTable")
+    assert not os.path.exists(other)
 
 
 @pytest.mark.parametrize("ext,shortcut", [("xlsx", to_xlsx), ("xlsb", to_xlsb)])

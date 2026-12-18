@@ -76,6 +76,31 @@ options and writes into the last sheet added with `add_sheet()`.
 | `na_rep` | both | Text for missing cells. Default is `None`, an empty cell. |
 | `formats` | both | `{column_name: format_string}` using `xlspy.F` constants. |
 
+## pandas engine
+
+Prefer pandas' own `read_excel` / `to_excel`? Register the optional `"xlspy"`
+engine once; it works for both `.xlsx` and `.xlsb`, including writing XLSB:
+
+```python
+import pandas as pd
+import xlspy
+
+xlspy.register_pandas()
+df.to_excel("people.xlsb", engine="xlspy")
+back = pd.read_excel("people.xlsb", engine="xlspy")
+```
+
+`pd.ExcelWriter(path, engine="xlspy")` writes multiple sheets, appends to
+existing workbooks (`mode="a"` with `if_sheet_exists=`) and supports pandas
+formatting (index, MultiIndex, merges, `freeze_panes`, autofilter and
+`Styler` styles). `to_xlsx` / `to_xlsb` also accept a `{sheet_name: DataFrame}`
+mapping for several sheets and `table="Name"` to create an Excel table.
+`read_dataframe` remains the streaming path, now with
+columnar reading, `int64` inference, `chunksize` / `iter_dataframes`,
+`sheet_name` lists, `header` as a row number or list of levels, `index_col`,
+`names`, `skiprows`, `parse_dates`, `converters`, `na_values` and
+`dtype_backend`. See the [guide](../guide/dataframes.md) for the full details.
+
 ## Type conversion
 
 | DataFrame value | Written as |

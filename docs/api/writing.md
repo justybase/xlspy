@@ -21,3 +21,5 @@ New workbooks: the writers, sheet options and DataFrame export.
 ::: xlspy.dataframe.to_xlsb
 
 ::: xlspy._dataframe_rows.dataframe_to_rows
+
+::: xlspy.register_pandas

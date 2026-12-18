@@ -76,7 +76,7 @@ from ._xlsx_writer_xml import (
     _format_number,
 )
 from ._xlsx_writer_host import _XlsxWriterHost
-from ._dataframe_rows import dataframe_to_rows
+from ._dataframe_rows import dataframe_table, dataframe_to_rows
 
 
 def _filter_cells(
@@ -411,6 +411,7 @@ class _XlsxSheetMixin(_XlsxWriterHost):
         na_rep: Any = None,
         formats: dict | None = None,
         *,
+        table: str | None = None,
         header_style: Style | None = None,
         styles: dict[str, Style] | None = None,
         merges: list[str] | tuple[str, ...] | None = None,
@@ -456,8 +457,14 @@ class _XlsxSheetMixin(_XlsxWriterHost):
             Value for missing cells, defaults to ``None`` (empty cell).
         formats:
             Optional ``{column_name: format_string}`` mapping (see ``xlspy.F``).
+        table:
+            Optional Excel table display name; creates an ``ExcelTable`` over
+            the written header and rows (equivalent to passing ``tables=[...]``).
         """
 
+        if table is not None:
+            extra_table = dataframe_table(df, table, include_index=include_index)
+            tables = [*(tables or ()), extra_table]
         self.write_sheet(
             dataframe_to_rows(df, include_index=include_index, na_rep=na_rep, formats=formats),
             header_style=header_style,
